@@ -37,6 +37,7 @@ Goal-driven recipes. Skim by title until one matches your problem.
 - [[file:how-to/render-a-form-with-csrf.org][Render a form with a CSRF token]]
 - [[file:how-to/mount-a-module-under-a-prefix.org][Mount a module under a URL prefix]]
 - [[file:how-to/serve-static-files.org][Serve static files]]
+- [[file:how-to/add-a-sitemap.org][Add a sitemap]] — list your pages for search engines
 - [[file:how-to/handle-http-errors.org][Handle HTTP errors]] — error pages, =abort-with=, =get-or-404=,
   typed route parameters, debug pages and the REPL debugger
 - [[file:how-to/measure-request-time.org][Measure request time]] — the =Server-Timing= header, the access
@@ -61,6 +62,7 @@ parameter shapes, return values, and one-line examples.
 - [[file:reference/admin.org][admin]] — =define-admin=, customisation options
 - [[file:reference/auth.org][auth]] — users, sessions, guards, login/logout/signup
 - [[file:reference/i18n.org][i18n]] — =translate=, catalogs, locale middleware
+- [[file:reference/sitemaps.org][sitemaps]] — =define-sitemap=, =/sitemap.xml=
 - [[file:reference/validators.org][validators]] — built-in validators and the resolver protocol
 - [[file:reference/cli.org][cli]] — the =shiso= scaffolder binary
 

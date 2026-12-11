@@ -42,6 +42,8 @@
                ;; Request timing: SQL hooks, response sizes
                :dbi
                :trivial-utf-8
+               ;; Sitemaps: <lastmod> dates
+               :local-time
                )
   :components ((:module "src"
                 :serial t
@@ -66,6 +68,13 @@
                                (:file "translate")
                                (:file "negotiate")
                                (:file "middleware")
+                               (:file "controllers")
+                               (:file "routes")))
+                 ;; Sitemaps: /sitemap.xml and each section's file
+                 (:module "sitemaps" :serial t
+                  :components ((:file "package")
+                               (:file "registry")
+                               (:file "render")
                                (:file "controllers")
                                (:file "routes")))
                  ;; Validators (no dependencies on models)
@@ -131,6 +140,7 @@
                  (:file "modules")
                  (:file "models")
                  (:file "i18n")
+                 (:file "sitemaps")
                  (:file "validators")
                  (:file "forms")
                  (:file "admin")
@@ -148,6 +158,8 @@
                                       :package :shiso/t/models)
                     (uiop:symbol-call :lisp-unit2 :run-tests
                                       :package :shiso/t/i18n)
+                    (uiop:symbol-call :lisp-unit2 :run-tests
+                                      :package :shiso/t/sitemaps)
                     (uiop:symbol-call :lisp-unit2 :run-tests
                                       :package :shiso/t/validators)
                     (uiop:symbol-call :lisp-unit2 :run-tests

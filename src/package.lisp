@@ -116,6 +116,20 @@
                 #:*default-locale*
                 #:*fallback-locale*)
 
+  ;; Sitemaps: /sitemap.xml
+  (:import-from #:shiso/sitemaps
+                #:define-sitemap
+                #:sitemap
+                #:sitemap-name
+                #:sitemap-entries
+                #:register-sitemap
+                #:find-sitemap
+                #:remove-sitemap
+                #:list-sitemaps
+                #:*sitemap-registry*
+                #:sitemap-error
+                #:*urls-per-file*)
+
   ;; Settings. The machinery is almighty-settei's; the API is Shiso's.
   (:import-from #:almighty-settei
                 #:define-setting
@@ -185,6 +199,7 @@
                 #:csrf-token-value
                 #:text-response
                 #:json-response
+                #:xml-response
                 #:html-fragment-response
                 #:ensure-session-table
                 #:canonicalize-path
@@ -385,6 +400,18 @@
    #:*default-locale*
    #:*fallback-locale*
 
+   #:define-sitemap
+   #:sitemap
+   #:sitemap-name
+   #:sitemap-entries
+   #:register-sitemap
+   #:find-sitemap
+   #:remove-sitemap
+   #:list-sitemaps
+   #:*sitemap-registry*
+   #:sitemap-error
+   #:*urls-per-file*
+
    #:http-response
    #:url
    #:current-path
@@ -506,6 +533,7 @@
    #:csrf-token-value
    #:text-response
    #:json-response
+   #:xml-response
    #:html-fragment-response
    #:ensure-session-table
    ))

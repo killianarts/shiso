@@ -8,6 +8,8 @@
 - **Admin** -- registry, CRUD views, components, routing, module wrapper
 - **Simple Scaffolding** -- automates the creation of applications (the full
   project) and modules (parts of the application).
+- **Sitemaps** -- `define-sitemap` sections served by the `shiso-sitemaps`
+  module at `/sitemap.xml`, paged past 50,000 URLs
 
 ## Near-term
 

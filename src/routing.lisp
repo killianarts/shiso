@@ -30,6 +30,7 @@
    #:strip-trailing-slash-middleware
    #:make-module-mount-middleware
    #:application-sessionless-prefixes
+   #:set-mount-prefixes
 ))
 
 (in-package #:shiso/routing)
@@ -402,6 +403,9 @@ for the recognized specs (e.g. (:require :staff))."
          (modules:register-module ,module-keyword
                           (make-instance 'modules:module
                                          :routes ,module-routes-var
+                                         ;; Re-evaluated in a REPL, the
+                                         ;; module stays where it's mounted.
+                                         :prefix (modules:registered-prefix ,module-keyword)
                                          :static-root ,static-root
                                          :locale-root ,locale-root
                                          :guard ',guard)))
@@ -492,6 +496,10 @@ the project's static/ directory and per-module static/ directories."
              (funcall app env)))))
       ;; Read by SHISO:START, which wraps the app in the session middleware.
       (setf (shiso/routing:application-sessionless-prefixes ,app-var) ',sessionless)
+      ;; SHISO:URL knows each module's prefix before its first request.
+      (shiso/routing:set-mount-prefixes
+       ',(loop for (prefix mod-name) in modules
+               collect (cons prefix (intern (string-upcase (symbol-name mod-name)) :keyword))))
       ',app-var)))
 
 (defun parse-mount (entry)
@@ -501,6 +509,19 @@ the project's static/ directory and per-module static/ directories."
       (error "The module ~A is mounted at \"\" with :sessions nil, but every ~
 path starts with \"\". Mount it at a prefix of its own." module-name))
     (list prefix module-name sessions)))
+
+(defun set-mount-prefixes (mounts)
+  "Give each registered module in MOUNTS its mount prefix. MOUNTS is a list
+of (PREFIX . MODULE-KEYWORD). SHISO:URL then builds the right path before any
+request reaches the module, as in a sitemap or an email. A module mounted
+twice gets its first prefix, the one dispatch tries first. A request through
+the other mount switches it."
+  (let ((done '()))
+    (loop for (prefix . module-keyword) in mounts
+          for module = (gethash module-keyword modules:*module-registry*)
+          when (and module (not (member module-keyword done)))
+            do (setf (modules:module-prefix module) prefix)
+               (push module-keyword done))))
 
 (defvar *sessionless-prefixes* (make-hash-table :test 'eq #+sbcl :weakness #+sbcl :key)
   "Application function → the mount prefixes DEFINE-APPLICATION gave

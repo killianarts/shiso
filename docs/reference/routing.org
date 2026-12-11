@@ -90,6 +90,10 @@ The pipeline assembled in order:
 4. *404 fallback* — returns =(404 (:content-type "text/html") ("Not
    found"))= for any path no module claims.
 
+Evaluating =define-application= also sets each mounted module's
+=module-prefix=, so =shiso:url= returns the right path before the
+first request.
+
 The 404 fallback /from the application/ is separate from a 404
 returned by an individual module — modules return 404 to signal "I
 don't handle this", which triggers fall-through.
@@ -139,6 +143,12 @@ the global *routes*).
 Returns the URL string if found, =NIL= otherwise. There is no error
 on a missing route — be defensive in templates if you generate them
 from user input.
+
+=url= works outside a request too, as in a sitemap, an email or a
+background job. =define-application= gives each mounted module its
+prefix when it's evaluated, so the prefix is right before any request
+reaches the module. A module mounted at two prefixes gets the first
+one, the one dispatch tries first.
 
 * =module=, =module-routes=, =module-prefix=, =module-static-root=  /class + accessors/
 

@@ -1,0 +1,363 @@
+#+title: Sitemap Plan
+
+This plan adds =shiso-sitemaps=, a built-in module that serves
+=/sitemap.xml=. You list your pages once with =shiso:define-sitemap=, and
+search engines find every public page, including ones no link reaches yet.
+
+Written 2026-12-10. Built the same day: see [[*Implementation status][Implementation status]].
+
+* Why
+
+Search engines find pages by following links. A new article, or a page
+that only a search form reaches, can wait weeks for a crawler to find it.
+A sitemap lists every page you want indexed, with the date it last
+changed, so crawlers fetch new and changed pages first.
+
+Today a Shiso site has to write its own sitemap controller. That
+controller has to solve four problems, and each site solves them again:
+
+| Problem                          | Why it's easy to get wrong                                                  |
+|----------------------------------+-----------------------------------------------------------------------------|
+| Absolute URLs                    | The protocol requires them. =shiso:absolute-url= exists, but a sitemap must use the canonical host. |
+| Module prefixes                  | =shiso:url= returns =/3= instead of =/polls/3= until a request reaches the =polls= mount. See [[*0. Know each module's prefix before its first request][step 0]]. |
+| Escaping                         | A =&= in a query string makes the whole file invalid XML.                   |
+| Size limits                      | Past 50,000 URLs, the file must split into pages listed by a sitemap index. |
+
+* What we take from where
+
+| From                            | Lesson                                                                     |
+|---------------------------------+----------------------------------------------------------------------------|
+| sitemaps.org protocol           | 50,000 URLs and 50 MB (52,428,800 bytes, uncompressed) per file; a sitemap index lists the files; =<loc>= is absolute and entity-escaped; =<lastmod>= is a W3C datetime |
+| sitemaps.org protocol           | A sitemap lists only URLs at or below its own path, so every file is served from =/= |
+| Google Search Central           | Google reads =<lastmod>= when it's accurate, and ignores =<changefreq>= and =<priority>=. Google retired its sitemap ping endpoint in 2023 |
+| Django's =django.contrib.sitemaps= | A sitemap is a set of sections, each with items, a location for each item and a last-modified date; =/sitemap-<section>.xml?p=2= pages a section |
+| Shiso's admin registry          | A =define-= macro stores a config object in a registry; the module reads the registry on each request |
+| Shiso's module system           | The registry is read late, so re-evaluating =define-sitemap= takes effect on the next request without a restart |
+
+* The sitemap, in short
+
+As a Shiso user writes it:
+
+#+begin_src lisp
+;; Pages with fixed URLs: name the routes.
+(shiso:define-sitemap pages
+  "The site's fixed pages."
+  :routes ("pages:home" "pages:about" "polls:index"))
+
+;; Pages backed by a model: list the records, then say where each one lives.
+(shiso:define-sitemap questions
+  "Every published poll."
+  :items (lambda ()
+           (mito:select-dao 'question
+             (sxql:where (:<= :pub-date (local-time:now)))))
+  :location (lambda (question)
+              (shiso:url "polls:detail" :id (mito:object-id question)))
+  :lastmod #'mito:object-updated-at)
+#+end_src
+
+Then mount the module at the root, before any module with a catch-all
+route:
+
+#+begin_src lisp
+(shiso:define-application application ()
+  (:modules
+    (""       shiso-sitemaps)
+    (""       pages)
+    ("/polls" polls)))
+#+end_src
+
+The site now serves these files:
+
+| Path                        | What it holds                                                      |
+|-----------------------------+--------------------------------------------------------------------|
+| =/sitemap.xml=              | A sitemap index, listing every section's pages                     |
+| =/sitemap-pages.xml=        | The =pages= section                                                |
+| =/sitemap-questions.xml=    | The first 50,000 =questions=                                       |
+| =/sitemap-questions.xml?p=2= | The next 50,000, and so on                                        |
+
+* What to build
+
+** 0. Know each module's prefix before its first request
+
+This step fixes routing, not only sitemaps. It ships in the same release
+as the sitemap, but you build it first, because the sitemap depends on it.
+
+=module-prefix= has one writer: =make-module-mount-middleware=
+(=src/routing.lisp:635=). It sets the prefix when a request matches that
+mount. Until then the slot holds its initform, =""=. In a fresh process,
+a request to =/sitemap.xml= never reaches the =/polls= mount. So
+=(shiso:url "polls:detail" :id 3)= returns =/3=, a page that doesn't
+exist.
+
+The same bug reaches any =shiso:url= call that names another module:
+a link in an email, a page written by a background job, a link from
+=pages= to =polls= on the first request.
+
+The fix:
+
+1. Have =define-application='s expansion call =set-mount-prefixes= with
+   its mounts. That sets each registered module's prefix. The docstring
+   already requires modules to load before =define-application=, so the
+   registry holds them. No separate mount table is needed.
+2. Skip a mounted module that isn't registered yet.
+3. Have =define-module= copy the prefix from the instance it replaces.
+   Today it makes a new instance with an empty prefix, so re-evaluating
+   a module in the REPL would bring the bug back.
+4. Keep the per-request =setf= in the mount middleware as a safety net.
+
+A module mounted at two prefixes gets the first one, the one dispatch
+tries first. A request through the other mount still switches it, as
+today. Document that limit; don't solve it here.
+
+** 1. The registry: =define-sitemap=
+
+#+begin_src lisp
+(shiso:define-sitemap NAME [DOCSTRING]
+  &key routes items location lastmod)
+#+end_src
+
+- *NAME* names the section and its file, =/sitemap-NAME.xml=. It's an
+  unquoted symbol, downcased, as module names are.
+- *ROUTES* lists route names, each a string such as ="pages:about"=, or
+  a list such as =("polls:detail" :id 1)= for a route with parameters.
+- *ITEMS* is a function of no arguments that returns a list of records.
+- *LOCATION* takes one record and returns its path, usually through
+  =shiso:url=.
+- *LASTMOD* takes one record and returns a =local-time:timestamp=, or
+  =nil= to leave the date out. It's optional.
+
+A section has either =:routes=, or =:items= with =:location=.
+=define-sitemap= signals an error at macroexpansion time for any other
+combination.
+
+The macro builds a =sitemap= instance and stores it in
+=*sitemap-registry*=, a hash table keyed by the lowercase name, in
+definition order. A string key, not a keyword, means a request's section
+name is never interned.
+The module reads the registry on each request.
+
+Expose the class and its generic functions, so a site can define a
+section with code instead of the macro:
+
+#+begin_src lisp
+(defgeneric sitemap-entries (sitemap)
+  (:documentation "A list of (PATH LASTMOD) for SITEMAP, LASTMOD possibly nil."))
+#+end_src
+
+** 2. The module: =shiso-sitemaps=
+
+=src/sitemaps/=, laid out as =src/i18n/= is:
+
+| File               | Holds                                                         |
+|--------------------+---------------------------------------------------------------|
+| =package.lisp=     | =shiso/sitemaps=, with local nicknames for routing and utils |
+| =registry.lisp=    | The =sitemap= class, =define-sitemap=, =*sitemap-registry*=  |
+| =render.lisp=      | Writing the index and the =urlset= XML                       |
+| =controllers.lisp= | =sitemap-index= and =sitemap-section=                        |
+| =routes.lisp=      | The module                                                    |
+
+#+begin_src lisp
+(routing:define-module shiso-sitemaps
+  (:urls
+   (:GET "/sitemap.xml"          'sitemap-index   "index")
+   (:GET "/sitemap-:section.xml" 'sitemap-section "section")))
+#+end_src
+
+MyWay matches a parameter inside a segment: =:section= compiles to
+=([^/?]+)=, followed by a literal =\.xml=.
+
+=shiso.asd= loads =src/sitemaps/= after =utils= and =i18n=, before
+=models=. The package re-exports =define-sitemap=, =sitemap=,
+=sitemap-entries= and =*sitemap-registry*= from =shiso=.
+
+The controllers:
+
+- =sitemap-index= lists one =<sitemap>= per page of each section. Its
+  =<lastmod>= is the latest =lastmod= in that page, when there is one.
+- =sitemap-section= reads =?p= (default 1) and serves that page. An
+  unknown section, or a page past the last, is a 404 through
+  =errors:abort-with=.
+- Both answer =200= with =Content-Type: application/xml; charset=utf-8=.
+  Add =xml-response= to =src/utils.lisp=, next to =json-response=.
+
+The index costs one call to each section's =:items= function. That's
+fine for the sites Shiso serves today. See [[*Later][Later]] for large
+tables.
+
+** 3. Writing the XML
+
+- Make every =<loc>= absolute from =:shiso/site-origin=, not from the
+  request's =Host=. =shiso:site-origin= prefers the request's host when
+  it differs from the setting. A sitemap must name the canonical host.
+  In development, with no =:shiso/site-origin=, fall back to
+  =shiso:site-origin=.
+- Escape the five XML characters, =& < > ' "=, with a small function in
+  =render.lisp=. Don't reuse almighty-html's
+  =escape-html-text-content=. It also escapes =/= and === as numeric
+  references, which is valid XML but makes every URL unreadable.
+- Paths are already percent-encoded: MyWay's =url-for= runs each
+  parameter through =quri:url-encode=. Test this with a Japanese slug,
+  as gyokubundo.com uses.
+- Write =<lastmod>= with =local-time:format-rfc3339-timestring=, in UTC.
+- Write no =<changefreq>= or =<priority>=. Google ignores both, and an
+  option nobody needs is one more thing to document.
+- Write to a string stream with =format=. The output is two fixed
+  element shapes, so it needs no XML library.
+
+** 4. Checks
+
+Each check catches a mistake that otherwise surfaces weeks later, in a
+search console:
+
+- A route name in =:routes= that resolves to =nil=: signal an error when
+  the section renders, naming the section and the route.
+- A route with parameters given without them: the same error.
+- A =:location= that returns a non-string, or a path without a leading
+  =/=: the same error.
+- In production, =:shiso/site-origin= unset: it's already
+  =:required-in :production=, so =load-settings= refuses to start.
+
+These errors go through =wrap-http-errors=, so in development
+=:debugp :repl= opens the debugger on the bad section.
+
+** 5. Caching
+
+A sitemap request stores nothing in the session. The session middleware
+uses =:keep-empty nil=, so the response sets no cookie, and a CDN can
+keep it. Mounting at =""= with sessions on is therefore fine. That's
+fortunate, because =parse-mount= refuses =:sessions nil= at =""=.
+
+When the performance plan's S3 lands, give both routes
+=:cache '(:public :max-age 3600)=. When S4 lands, conditional requests
+work without changes here.
+
+* Out of scope
+
+- *=hreflang= alternates.* Shiso chooses the language from a cookie or
+  =Accept-Language=, not the URL. Each page has one URL for every
+  language, so there are no alternates to list. Revisit when a language
+  can appear in the URL.
+- *Pinging search engines.* Google retired its ping endpoint in 2023.
+  Submit the sitemap once in each search console, or list it in
+  =robots.txt=.
+- *Image, video and news sitemaps.* These are extensions to the
+  protocol. Add them when a site needs one.
+
+* Later
+
+- *A =shiso sitemap= command* that writes the files into =static/=, for
+  a reverse proxy to serve without Lisp, as =collectstatic= does. It
+  needs step 0, since it runs with no request.
+- *A =Sitemap:= line in =robots.txt=.* Shiso doesn't serve =robots.txt=
+  today. A how-to can show a one-route module that does.
+- *A per-route opt-in*, =(:GET "/about" 'about "about" :sitemap t)=,
+  that adds a route to a default section. It would make the sitemap
+  close to automatic for fixed pages. It must refuse routes with
+  parameters, and the admin and auth modules must never opt in.
+- *Paging in the database.* Let =:items= accept =&key offset limit=, with
+  a =:count= function, so a large table isn't read in full for each page.
+- *Gzip.* The protocol allows =sitemap.xml.gz=. A reverse proxy usually
+  compresses the response already.
+
+* Files
+
+| File                  | Change                                                  |
+|-----------------------+---------------------------------------------------------|
+| =src/routing.lisp=    | Step 0: record mounts, set prefixes eagerly             |
+| =src/utils.lisp=      | =xml-response=                                          |
+| =src/sitemaps/*.lisp= | New: the module                                         |
+| =src/package.lisp=    | Re-export the sitemap API and =xml-response=            |
+| =shiso.asd=           | Load =src/sitemaps/=; add =t/sitemaps= to the tests     |
+| =t/sitemaps.lisp=     | New: the module's tests                                 |
+| =skeleton/=           | Mount =shiso-sitemaps= in a new project, commented out  |
+
+* Acceptance criteria
+
+1. In a fresh image, before any request, =(shiso:url "polls:detail" :id 3)=
+   returns =/polls/3= for an application that mounts =polls= at =/polls=.
+2. =GET /sitemap.xml= returns a sitemap index that validates against the
+   sitemaps.org schema.
+3. =GET /sitemap-questions.xml= lists every published question once, with
+   an absolute =<loc>= on the canonical host and a =<lastmod>=.
+4. A section with 50,001 items is served as two pages, and the index
+   lists both.
+5. A path containing =&= or a Japanese character produces valid XML that
+   a crawler decodes back to the original URL.
+6. A misspelt route name in =:routes= produces an error naming the
+   section and the route.
+7. =GET /sitemap-nonexistent.xml= returns 404.
+8. A sitemap response sets no cookie.
+9. Re-evaluating a =define-sitemap= form changes the next response,
+   without a restart.
+
+* Docs to update
+
+- =docs/how-to/add-a-sitemap.org=: new. Define sections, mount the
+  module before catch-all routes, submit the sitemap to search consoles.
+- =docs/reference/sitemaps.org=: new. =define-sitemap=, the =sitemap=
+  class, =sitemap-entries=, the routes, the checks.
+- =docs/reference/routing.org=: =shiso:url= works before the first
+  request; the two-prefix limit.
+- =docs/explanation/module-system.org=: the "Route names" section, for
+  step 0.
+- =docs/reference/utils.org=: =xml-response=.
+- =ROADMAP.md=: add sitemaps to "Near-term".
+- =CHANGELOG.org=: entries under Added and Fixed. Confirm the highlight's
+  wording with the maintainer before writing it.
+
+* Order of work
+
+1. Step 0, with its test and docs. The sitemap's URLs depend on it.
+2. =xml-response=, the registry and the renderer, tested without a
+   server.
+3. The module and its routes, tested through the Lack app.
+4. Docs, the skeleton change and the changelog.
+5. Mount it on one site, then check the result in Google Search Console.
+
+* Decisions
+
+- *Canonical host* (2026-12-10): every =<loc>= uses =:shiso/site-origin=.
+  Each Shiso program serves one site, so no program needs a sitemap for
+  each host. A site reachable at several hosts, such as =example.com=
+  and =www.example.com=, lists only the canonical one.
+- *Always an index* (2026-12-10): =/sitemap.xml= is a sitemap index, even
+  for a site with one small section. It keeps one shape and one URL to
+  submit, and the server never counts sections to choose a shape.
+- *Module name* (2026-12-10): =shiso-sitemaps=, plural, as Django names
+  its app. A site usually defines several sections.
+- *One release* (2026-12-10): step 0 ships with the sitemap, not ahead of
+  it. The changelog lists it under Fixed.
+
+* Implementation status
+
+Built on 2026-12-10, on =master=, not committed. Every test package
+passes, including the 20 tests in =t/sitemaps.lisp=. The SQLite driver
+raises 5 compile warnings in whichever package first connects to SQLite;
+they come from loading the driver, not from this code.
+
+Where the code differs from the plan above:
+
+- *Step 0* sets prefixes directly, with =set-mount-prefixes=. It doesn't
+  record a mount table. A module mounted twice gets its first prefix,
+  not the last.
+- *Step 0's tests* are in =t/sitemaps.lisp=, not =t/routes.lisp=.
+- *The registry* is keyed by lowercase string, not keyword.
+- *More API*: =find-sitemap=, =remove-sitemap=, =list-sitemaps= and
+  =*urls-per-file*=. =utils= gained =find-named-route= and
+  =route-parameter-names=, which =shiso:url= now uses too.
+- *The index* leaves out a section with no URLs. Its file still answers
+  with an empty =urlset=.
+- *=:lastmod=* may also return a universal time.
+- *=shiso.asd=* now names =local-time= as a dependency. Mito already
+  loaded it.
+- *=ROADMAP.md=* lists sitemaps under Completed, not Near-term.
+
+Not yet checked:
+
+- Acceptance criterion 2: the output is well-formed XML, checked with
+  =xmllint=, but not validated against the sitemaps.org schema.
+- Acceptance criterion 4 is tested with =*urls-per-file*= bound to 2,
+  not with 50,001 records.
+- The changelog highlight, which waits for the maintainer's wording.
+- Order of work step 5: mounting it on a real site and checking Google
+  Search Console.

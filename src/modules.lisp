@@ -9,7 +9,8 @@
    #:module-guard
    #:*module-registry*
    #:register-module
-   #:get-module))
+   #:get-module
+   #:registered-prefix))
 
 (in-package #:shiso/modules)
 
@@ -29,3 +30,9 @@
 (defun get-module (name)
   (or (gethash name *module-registry*)
       (error "Module ~A is not registered." name)))
+
+(defun registered-prefix (name)
+  "The mount prefix of the module registered as NAME, or \"\" when none is.
+DEFINE-MODULE gives a re-defined module the prefix of the one it replaces."
+  (let ((module (gethash name *module-registry*)))
+    (if module (module-prefix module) "")))

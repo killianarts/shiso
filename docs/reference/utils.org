@@ -44,6 +44,21 @@ default is appended, then your override. Most HTTP stacks honour the
 last value (yours), but if you're picky about wire format,
 construct the response list by hand.
 
+* =xml-response=  /function/
+
+#+begin_src lisp
+(shiso:xml-response BODY &key (code 200)) => clack-response
+#+end_src
+
+Build a response of XML. =BODY= is a string, sent as
+=application/xml; charset=utf-8=.
+
+#+begin_src lisp
+(shiso:xml-response "<?xml version=\"1.0\"?><feed/>")
+;; => (200 (:content-type "application/xml; charset=utf-8")
+;;      ("<?xml version=\"1.0\"?><feed/>"))
+#+end_src
+
 * =redirect-response=  /function/
 
 #+begin_src lisp

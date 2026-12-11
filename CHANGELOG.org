@@ -34,6 +34,8 @@ language.
 - *Routing.* Controllers receive URL parameters already checked and
   converted, as in ="/<int:id>"=, so they need less code. Redirects
   and logins work in modules mounted at a prefix.
+- *Search.* Use =shiso:define-sitemap= to create a sitemap, allowing
+  search engines to find your pages.
 - *Speed.* See where each request's time goes, in Lisp, the database
   or the network, so you fix the slow part. Name your own phases with
   =shiso:with-timing=.
@@ -58,6 +60,18 @@ language.
 - Mount a module with =:sessions nil= to serve it without sessions, as
   in =("/media" media :sessions nil)=. Its responses set no cookie, so
   a CDN can cache them.
+- A sitemap, in the new =shiso-sitemaps= module:
+  - Define each section with =define-sitemap=, from route names or from
+    records with =:items=, =:location= and =:lastmod=.
+  - Mount =shiso-sitemaps= at =""= to serve =/sitemap.xml=, a sitemap
+    index, and one file for each section.
+  - A section with more than 50,000 URLs is served in pages, as
+    =/sitemap-NAME.xml?p=2=.
+  - Every URL starts with =:shiso/site-origin=, the canonical host.
+  - A misspelt route name, or a route missing its parameters, signals
+    =sitemap-error= naming the section.
+  - See the how-to "Add a sitemap".
+- =xml-response=: a response of XML.
 - =:database/sqlite-pragmas=: PRAGMA statements for each SQLite
   connection.
 - HTTP error handling, in =src/errors.lisp=:
@@ -172,6 +186,11 @@ language.
   for anonymous visitors. A CDN won't cache a page that sets a cookie.
   Shiso now creates a session only when you store something in it,
   such as a login or a CSRF token.
+- =url= returned a path without the mount prefix, such as =/3= for
+  =/polls/3=, until a request reached that module. Links built in
+  emails, background jobs or another module's first page were wrong.
+  =define-application= now sets each module's prefix when it's
+  evaluated, and a re-evaluated =define-module= keeps it.
 
 ** Upgrading
 

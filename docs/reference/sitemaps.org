@@ -1,0 +1,114 @@
+#+TITLE: Reference: sitemaps
+#+OPTIONS: toc:2 num:nil
+
+Package: =shiso/sitemaps= (re-exported from =shiso=). The module that
+serves a sitemap, as the [[https://www.sitemaps.org/protocol.html][sitemaps.org protocol]] describes it.
+
+Recipe: [[file:../how-to/add-a-sitemap.org][how to add a sitemap]].
+
+* =define-sitemap=  /macro/
+
+#+begin_src lisp
+(shiso:define-sitemap NAME [DOCSTRING]
+  &key routes items location lastmod) => NAME
+#+end_src
+
+Define a section of the sitemap, served as =/sitemap-NAME.xml= and
+listed in =/sitemap.xml=. =NAME= is an unquoted symbol; its downcased
+name names the file.
+
+Give either =:routes=, or =:items= with =:location=:
+
+| Option      | Evaluated | Value                                                          |
+|-------------+-----------+----------------------------------------------------------------|
+| =:routes=   | no        | Route names: each a string such as ="pages:about"=, or a list such as =("polls:detail" :id 1)= |
+| =:items=    | yes       | A function of no arguments returning a sequence of records     |
+| =:location= | yes       | A function from a record to its path, usually through =shiso:url= |
+| =:lastmod=  | yes       | Optional. A function from a record to a =local-time:timestamp=, a universal time or =NIL= |
+
+Any other combination signals an error when the form is macroexpanded.
+
+Re-evaluating a =define-sitemap= form replaces the section, which
+keeps its place in the index. The next request sees the change.
+
+* Routes
+
+=shiso-sitemaps= is a module. Mount it at =""=: a sitemap lists only
+URLs at or below its own path.
+
+| Route                       | Name                       | Serves                                   |
+|-----------------------------+----------------------------+------------------------------------------|
+| =GET /sitemap.xml=          | =shiso-sitemaps:index=     | A sitemap index listing each section's files |
+| =GET /sitemap-SECTION.xml=  | =shiso-sitemaps:section=   | One page of a section; =?p=2= for the second |
+
+- The index lists every page of every section that has at least one
+  URL. Each entry's =<lastmod>= is the latest in that page.
+- A section's file is a =urlset=. Each =<url>= has a =<loc>= and, when
+  the section gives one, a =<lastmod>=.
+- Both answer with =Content-Type: application/xml; charset=utf-8=.
+- An unknown section, a page past the last or a =p= that isn't a
+  positive integer is a 404.
+- Neither writes =<changefreq>= or =<priority>=. Google ignores both.
+
+* URLs and dates
+
+- Every =<loc>= starts with =:shiso/site-origin=, whichever host the
+  request came in on. Without the setting, it starts with
+  =shiso:site-origin=.
+- Paths from =shiso:url= are already percent-encoded. A path with
+  non-ASCII characters, such as a Japanese slug, needs no extra work.
+- =<loc>= escapes XML's five special characters: =& < > ' "=.
+- =<lastmod>= is a W3C datetime in UTC, to the second:
+  =2026-12-10T03:04:05Z=.
+
+* Checks
+
+These signal =sitemap-error= when a section's file or the index is
+built:
+
+- A route name in =:routes= that names no route.
+- A route with parameters, given without them.
+- A =:location= that returns anything but a string starting with =/=.
+
+The error is a 500. In development, its page names the section and the
+problem.
+
+* =*urls-per-file*=  /variable/
+
+The most URLs one file lists: 50,000, the protocol's limit. A section
+with more is served in pages. Shiso doesn't check the protocol's other
+limit, 50 MB per file. 50,000 URLs reach it only if they average about
+1,000 characters.
+
+* Defining a section in code
+
+=define-sitemap= makes an instance of the =sitemap= class and calls
+=register-sitemap=. To list pages another way, subclass =sitemap= and
+specialize =sitemap-entries=:
+
+#+begin_src lisp
+(defclass archive-sitemap (shiso:sitemap) ())
+
+(defmethod shiso:sitemap-entries ((sitemap archive-sitemap))
+  (loop for year from 2020 to 2026
+        collect (list (shiso:url "blog:year" :year year) nil)))
+
+(shiso:register-sitemap (make-instance 'archive-sitemap :name "archive"))
+#+end_src
+
+| Symbol               | Kind             | What it does                                            |
+|----------------------+------------------+---------------------------------------------------------|
+| =sitemap=            | class            | One section; =:name= is a lowercase string              |
+| =sitemap-name=       | reader           | The section's name                                      |
+| =sitemap-entries=    | generic function | A list of =(PATH LASTMOD)= for the section's pages      |
+| =register-sitemap=   | function         | Add a section, replacing one of the same name           |
+| =find-sitemap=       | function         | The section with a name, a string or symbol, or =NIL=   |
+| =remove-sitemap=     | function         | Take a section out of the sitemap                       |
+| =list-sitemaps=      | function         | Every section, in the order first registered            |
+| =*sitemap-registry*= | variable         | A hash table of sections, keyed by name                 |
+| =sitemap-error=      | condition        | A section can't list its pages                          |
+
+* See also
+
+- [[file:routing.org][Reference: routing]] — =shiso:url=, and mounting modules.
+- [[file:../how-to/deploy.org][How to deploy]] — caching at the reverse proxy.

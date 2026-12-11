@@ -14,6 +14,9 @@
 (s:define-application application ()
   (:modules
    ("/i18n" shiso-i18n)
+   ;; Serve /sitemap.xml from the sections you define with
+   ;; s:define-sitemap. Keep it before modules mounted at "".
+   ;; ("" shiso-sitemaps)
    ("" home)))
 
 ;;; Error pages. Without any, Shiso's built-in pages are used. Lookup is the

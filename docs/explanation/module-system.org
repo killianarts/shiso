@@ -46,8 +46,8 @@ This expands to a Lack-builder pipeline. Each =(PREFIX MODULE)=
 pair becomes a wrapper middleware that:
 
 1. Checks if the request path starts with the prefix.
-2. If yes: temporarily sets the module's =module-prefix= slot
-   (so =shiso:url= knows the current mount), strips the prefix
+2. If yes: sets the module's =module-prefix= slot to this mount's
+   prefix (so =shiso:url= knows the current mount), strips the prefix
    from =:path-info=, dispatches to the module, and either returns
    the response or falls through.
 3. If no: passes through to the next wrapper.
@@ -121,6 +121,13 @@ The =MODULE:NAME= form is parsed by =shiso/utils:url=, which:
 2. Calls vanilla =myway:find-route-by-name= with the short name keyword.
 3. Builds the URL via =myway:url-for=.
 4. Prepends the module's current =module-prefix= slot.
+
+=define-application= sets each mounted module's =module-prefix= when
+it's evaluated. So =url= returns =/polls/3=, not =/3=, even before a
+request has reached the =polls= mount. That matters for links built
+outside a request, such as those in a sitemap or an email.
+Re-evaluating =define-module= keeps the prefix of the module it
+replaces.
 
 No MyWay fork or route-namespace slot is required — the module
 registry is the namespace.

@@ -9,6 +9,8 @@
                     (#:settings #:shiso/settings))
   (:export
    #:url
+   #:find-named-route
+   #:route-parameter-names
    #:current-path
    #:static
    #:site-origin
@@ -21,6 +23,7 @@
    #:csrf-token-value
    #:text-response
    #:json-response
+   #:xml-response
    #:html-fragment-response
    #:ensure-session-table
    #:canonicalize-path
@@ -77,41 +80,58 @@ alist of (keyword . string)."
 (defun json-response (body &key (code 200))
   `(,code (:content-type "application/json; charset=utf-8") (,body)))
 
+(defun xml-response (body &key (code 200))
+  "A response of XML: BODY, a string, as application/xml in UTF-8."
+  `(,code (:content-type "application/xml; charset=utf-8") (,body)))
+
 (defun html-fragment-response (body &key (code 200))
   `(,code (:content-type "text/html; charset=utf-8") (,body)))
 
-(defun url (name &rest params)
-  "Return the URL for a named route, with module prefix prepended.
+(defun find-named-route (name)
+  "The MyWay route NAME names, and the prefix to put before its path.
 
 NAME is usually \"module:route\" (e.g. \"articles:index\"). The module
 half selects the registered module's MyWay mapper; the route half is the
 short name stored on that mapper (:INDEX). Falls back to the global
 `*routes*' mapper for bare names (and for \"module:route\" strings when
-no such module is registered — used by legacy `define-routes')."
-  (flet ((reverse-on (mapper name-kw &optional prefix)
-           (let ((route (myway:find-route-by-name mapper name-kw)))
-             (when route
-               ;; Typed parameters (<int:id>) take values, e.g. 42.
-               (let ((base (myway:url-for route (routing:route-url-params route params))))
-                 ;; join-url-path: "/staff" + "/" → "/staff" (not "/staff/")
-                 (routing:join-url-path (or prefix "") base))))))
-    (let ((name-str (etypecase name
-                      (string name)
-                      (symbol (string-downcase (symbol-name name))))))
-      (if (position #\: name-str)
-          (let* ((pos (position #\: name-str))
-                 (mod-kw (intern (string-upcase (subseq name-str 0 pos)) :keyword))
-                 (short-kw (intern (string-upcase (subseq name-str (1+ pos))) :keyword))
-                 (mod (ignore-errors (modules:get-module mod-kw))))
-            (if mod
-                (reverse-on (routing:routes-mapper (modules:module-routes mod))
-                            short-kw
-                            (modules:module-prefix mod))
-                ;; No module — full "module:route" as a single global name.
-                (reverse-on (routing:routes-mapper routing:*routes*)
-                            (routing:coerce-route-name name-str))))
-          (reverse-on (routing:routes-mapper routing:*routes*)
-                      (routing:coerce-route-name name-str))))))
+no such module is registered — used by legacy `define-routes').
+Returns NIL when no route has that name."
+  (let ((name-str (etypecase name
+                    (string name)
+                    (symbol (string-downcase (symbol-name name))))))
+    (flet ((global ()
+             (values (myway:find-route-by-name (routing:routes-mapper routing:*routes*)
+                                               (routing:coerce-route-name name-str))
+                     "")))
+      (let ((pos (position #\: name-str)))
+        (if pos
+            (let* ((mod-kw (intern (string-upcase (subseq name-str 0 pos)) :keyword))
+                   (short-kw (intern (string-upcase (subseq name-str (1+ pos))) :keyword))
+                   (mod (ignore-errors (modules:get-module mod-kw))))
+              (if mod
+                  (values (myway:find-route-by-name
+                           (routing:routes-mapper (modules:module-routes mod))
+                           short-kw)
+                          (modules:module-prefix mod))
+                  ;; No module — full "module:route" as a single global name.
+                  (global)))
+            (global))))))
+
+(defun route-parameter-names (route)
+  "The keywords naming ROUTE's path parameters, as :ID for \"/<int:id>\"."
+  (remove :splat (myway.rule::rule-param-keys (myway:route-rule route))))
+
+(defun url (name &rest params)
+  "Return the URL for a named route, with module prefix prepended.
+
+NAME is usually \"module:route\" (e.g. \"articles:index\"); see
+`find-named-route'. Returns NIL when no route has that name."
+  (multiple-value-bind (route prefix) (find-named-route name)
+    (when route
+      ;; Typed parameters (<int:id>) take values, e.g. 42.
+      (let ((base (myway:url-for route (routing:route-url-params route params))))
+        ;; join-url-path: "/staff" + "/" → "/staff" (not "/staff/")
+        (routing:join-url-path (or prefix "") base)))))
 
 (defun current-path ()
   "Full path of the current request, including the module mount prefix.

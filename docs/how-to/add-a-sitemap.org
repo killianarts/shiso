@@ -1,0 +1,116 @@
+#+TITLE: How to add a sitemap
+#+OPTIONS: toc:2 num:nil
+
+A sitemap lists every page you want search engines to index, with the
+date each one last changed. Crawlers then find new pages without
+waiting for a link to them. Shiso's =shiso-sitemaps= module serves the
+sitemap from the sections you define.
+
+Signatures: [[file:../reference/sitemaps.org][reference: sitemaps]].
+
+* Before you start
+
+Set =:shiso/site-origin= to your site's public address, such as
+=https://example.com=. Every URL in the sitemap starts with it. In
+development it defaults to =http://localhost= and the server's port.
+
+#+begin_src lisp
+(shiso:configure
+  (:shiso :site-origin "https://example.com"))
+#+end_src
+
+* Define the sections
+
+A section is a group of pages, served as one file. Define each section
+with =shiso:define-sitemap=.
+
+** Pages with fixed URLs
+
+Name their routes:
+
+#+begin_src lisp
+(shiso:define-sitemap pages
+  "The site's fixed pages."
+  :routes ("pages:home" "pages:about" "polls:index"))
+#+end_src
+
+For a route with parameters, give a list of the route name and its
+parameters, as =shiso:url= takes them:
+
+#+begin_src lisp
+(shiso:define-sitemap guides
+  :routes (("pages:guide" :slug "getting-started")
+           ("pages:guide" :slug "deploying")))
+#+end_src
+
+** Pages backed by records
+
+Give three functions:
+
+- =:items= returns the records to list.
+- =:location= returns one record's path.
+- =:lastmod= returns the time a record last changed. It's optional.
+
+#+begin_src lisp
+(shiso:define-sitemap questions
+  "Every published poll."
+  :items (lambda ()
+           (mito:select-dao 'question
+             (sxql:where (:<= :pub-date (local-time:now)))))
+  :location (lambda (question)
+              (shiso:url "polls:detail" :id (mito:object-id question)))
+  :lastmod #'mito:object-updated-at)
+#+end_src
+
+List only the pages you want indexed. Leave out drafts, and pages
+behind a login.
+
+* Mount the module
+
+Mount =shiso-sitemaps= at =""=. A sitemap may list only URLs at or below
+its own path, so it must be served from the site's root.
+
+#+begin_src lisp
+(shiso:define-application application ()
+  (:modules
+    (""       shiso-sitemaps)
+    (""       pages)
+    ("/polls" polls)))
+#+end_src
+
+Put it before any module mounted at =""= with a catch-all route, such
+as ="/:slug"=. Shiso tries mounts in order, so a catch-all mounted
+first would answer =/sitemap.xml= itself.
+
+* Check the result
+
+Start the server and open =/sitemap.xml=. It's a sitemap index: it
+lists one file for each section, such as =/sitemap-pages.xml=. Open
+each file to see its URLs.
+
+A section with more than 50,000 URLs is served in pages:
+=/sitemap-questions.xml=, then =/sitemap-questions.xml?p=2=, and so on.
+The index lists every page.
+
+When a section can't list its pages, its file answers with a server
+error. In development the error page names the section and the
+problem, such as a misspelt route name.
+
+* Tell search engines
+
+Submit =https://example.com/sitemap.xml= once in each search engine's
+webmaster tools, such as Google Search Console. You can also add a line
+to your =robots.txt=:
+
+#+begin_example
+Sitemap: https://example.com/sitemap.xml
+#+end_example
+
+Crawlers fetch the sitemap again on their own schedule. You don't need
+to notify them when it changes.
+
+* Caching
+
+A sitemap response sets no cookie, so a CDN can cache it. Each request
+calls every section's =:items= function, so cache the sitemap at your
+reverse proxy or CDN if those queries are slow.
