@@ -4,10 +4,27 @@
 
 - **Models** -- `define-model`, field-type constructors, metadata registry, introspection API
 - **Validators** -- composable validators, auto-derivation from model metadata
-- **Forms** -- field classes, model-form generation, validation, rendering
-- **Admin** -- registry, CRUD views, components, routing, module wrapper
+- **Forms** -- field classes, model-form generation, validation, rendering;
+  POST forms include the CSRF hidden field
+- **Admin** -- registry, CRUD views, components, routing, module wrapper;
+  restricted to staff users
 - **Simple Scaffolding** -- automates the creation of applications (the full
   project) and modules (parts of the application).
+- **Settings** -- `shiso:configure` for Shiso and every module, with
+  per-machine values from the environment and `:secret t` settings
+- **Start-up** -- `shiso:start` sets up the server and the database
+- **Sessions & CSRF** -- session and CSRF middleware in the standard stack;
+  mount a module with `:sessions nil` to serve it without sessions
+- **Authentication & Authorization** -- `user` model with password hashing,
+  `authenticate`, `login-user`, `logout-user`, `current-user`,
+  `login-required` and `staff-required` guards, `createsuperuser`
+- **Error Handling** -- `define-error-page`, the right status for every
+  error, JSON and HTMX responses, `:debugp :repl` in development
+- **Internationalization** -- `shiso:translate`, request locale, `.ftl`
+  catalogs, Shiso's own text translated
+- **Static Files** -- cached static files and their middleware
+- **Request Timing** -- `Server-Timing` header, access log, slow-request and
+  N+1 query logging, `shiso:with-timing`
 - **Sitemaps** -- `define-sitemap` sections served by the `shiso-sitemaps`
   module at `/sitemap.xml`, paged past 50,000 URLs
 
@@ -19,40 +36,26 @@
 - Admin template rework: responsive layout, sortable tables, row actions, flash messages
 - Wire up unused admin config: filtering, search, pagination, ordering, fieldsets, readonly
 
-### Settings & Configuration
-- Centralized `shiso:configure` with `:database-url`, `:secret-key`, `:debug`, etc.
-- Auto-establish Mito DB connection from `:database-url`
-- Access via `(shiso:setting :key)`
-
-### Middleware, Sessions & CSRF
-- Wrap Lack middleware in `define-application` `:middleware` option
-- Session accessors: `session-value`, `delete-session` (backed by Lack)
-- Auto-include CSRF hidden field in form rendering
-
-### Authentication & Authorization
-- `define-user-model` with password hashing (bcrypt via Ironclad)
-- `authenticate`, `login`, `logout`, `current-user`
-- Permission guards: `login-required`, `staff-required`
-- Admin restricted to staff users
-
-### Error Handling
-- Debug mode: backtrace + request info (via `lack-middleware-backtrace`)
-- Production mode: custom 404/500 pages
-- `define-error-handler` hook
+### Middleware & Sessions
+- `:middleware` option in `define-application` for user-supplied Lack middleware
+- Public session accessors: `session-value`, `delete-session`
 
 ## Medium-term
 
 ### Database Migrations
-- `shiso:migrate` — run Mito auto-migrations for all registered models
+- `shiso:start` creates missing tables but doesn't change existing ones
+- `shiso:migrate` — run Mito migrations for all registered models
 - `shiso:show-migrations` — preview pending SQL
 
 ### Testing Utilities
-- Test client: send requests through Lack app without a server
+- Public test client: send requests through a Lack app without a server
+  (the test suite has private helpers to build on)
 - `with-test-db` — temporary SQLite DB with auto-migration and cleanup
 
 ### CLI / Management Commands
-- `shiso start`, `migrate`, `collectstatic`, `createsuperuser`, `make-module`, `shell`
-- Evaluate clingon vs adopt for CLI framework
+- Built on clingon; `register-command` adds management commands
+- `new-application`, `new-module` and `createsuperuser` exist
+- Still to do: `new-deploy` (stubbed), `migrate`, `collectstatic`, `shell`
 
 ### File Uploads
 - `file-field` form field, local filesystem storage, upload validation
@@ -66,5 +69,4 @@
 - Key-value cache with in-memory and Redis backends
 
 ### Internationalization
-- Fluent wrap: `translate`, request locale, `.ftl` catalogs (done)
 - Parked: locale-aware date display (`shiso:l`)
