@@ -106,9 +106,48 @@ Signals an error if called outside a request that has a session
 
 ** =logout-user=  /function/
 
-Clear the session contents and set =:expire= on session options.
-The session row is deleted on response finalize and the cookie is
-unset.
+Log the user out by deleting the session. See =delete-session=.
+
+** =session-value=  /function/
+
+#+begin_src lisp
+(shiso:session-value KEY &optional DEFAULT) => value, present-p
+(setf (shiso:session-value KEY) VALUE) => VALUE
+#+end_src
+
+Read or store a value in the current request's session. Keys are
+compared with =equal=, so use keywords or strings. The second value is
+true when =KEY= is present, as with =gethash=.
+
+Store numbers, strings, symbols and lists of them, such as an ID. Don't
+store a model instance: the session is written to the database between
+requests.
+
+#+begin_src lisp
+(setf (shiso:session-value :cart) (list 12 15))
+(shiso:session-value :cart)          ; => (12 15), T
+(shiso:session-value :theme "light") ; => "light", NIL
+#+end_src
+
+A request under =/static/=, or under a mount with =:sessions nil=, has
+no session. There, =session-value= returns =DEFAULT=, and =setf=
+signals an error.
+
+The session is saved, and its cookie sent, only once it holds a value.
+
+** =delete-session=  /function/
+
+#+begin_src lisp
+(shiso:delete-session) => no values
+#+end_src
+
+Delete the current request's session: its values, its database row and
+the browser's cookie. The next request starts a new session. In a
+request without a session, it does nothing.
+
+A value you store after =delete-session= in the same request is lost
+with the session. This includes a message that you set after
+=logout-user=.
 
 ** =authenticate=  /function/
 

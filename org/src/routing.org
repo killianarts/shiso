@@ -277,7 +277,7 @@ immediately.
 If a module's source directory contains a =static/= subdirectory at compile
 time, the path is embedded in the module's =static-root= slot. The static
 middleware (see =static.org=) uses this to serve module files in development
-without running =collectstatic=, and =collectstatic= reads it to know where
+without running =collect-static=, and =collect-static= reads it to know where
 to copy files for production.
 
 #+begin_src common-lisp

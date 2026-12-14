@@ -256,6 +256,40 @@ SETTINGS (name value ...) on top of quiet defaults."
           (assert-true (search "lack.session=" (header form :set-cookie)))
           (assert-eql 1 (session-count)))))))
 
+(defun session-cookie (response)
+  "The name=value part of RESPONSE's session cookie."
+  (let ((cookie (header response :set-cookie)))
+    (subseq cookie 0 (position #\; cookie))))
+
+(define-test session-values-last-between-requests ()
+  (with-timing-state ()
+    (with-memory-db
+      (shiso:ensure-session-table)
+      (eval '(shiso:define-module timing-session
+              (:urls (:GET "/set" (lambda ()
+                                    (setf (shiso:session-value :color) "blue")
+                                    '(200 (:content-type "text/plain") ("set")))
+                      "set")
+                     (:GET "/get" (lambda ()
+                                    (list 200 '(:content-type "text/plain")
+                                          (list (shiso:session-value :color "none"))))
+                      "get")
+                     (:GET "/delete" (lambda ()
+                                       (shiso:delete-session)
+                                       '(200 (:content-type "text/plain") ("deleted")))
+                      "delete"))))
+      (let* ((app (server::wrap-app
+                   (symbol-value (eval '(shiso:define-application timing-session-app ()
+                                         (:modules ("" timing-session)))))))
+             (cookie (session-cookie (funcall app (make-env :get "/set")))))
+        (assert-eql 1 (session-count))
+        (assert-equal '("blue")
+                      (third (funcall app (make-env :get "/get" :headers (list "cookie" cookie)))))
+        (funcall app (make-env :get "/delete" :headers (list "cookie" cookie)))
+        (assert-eql 0 (session-count))
+        (assert-equal '("none")
+                      (third (funcall app (make-env :get "/get" :headers (list "cookie" cookie)))))))))
+
 (define-test static-files-get-no-session ()
   (assert-true (server::sessionless-path-p "/static/home/base.css" nil))
   (assert-true (server::sessionless-path-p "/media" '("/media")))

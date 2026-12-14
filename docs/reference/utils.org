@@ -142,11 +142,11 @@ browsers do not serve stale copies against new HTML.
 | No manifest, file found | =/static/<path>?v=<mtime>= |
 | No manifest, file missing | =/static/<path>= + one-time warning |
 
-Production workflow: =(shiso:collectstatic :hash t)= writes hashed
+Production workflow: =(shiso:collect-static :hash t)= writes hashed
 files and the manifest. Development needs no setup — mtime query
 strings are enough. See [[../how-to/serve-static-files.org][how-to: serve static files]].
 
-Reload after a live =collectstatic=:
+Reload after a live =collect-static=:
 
 #+begin_src lisp
 (shiso/static:reload-manifest)

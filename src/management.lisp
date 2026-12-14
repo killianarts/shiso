@@ -3,7 +3,9 @@
   (:local-nicknames (#:clingon  #:clingon)
                     (#:auth     #:shiso/auth)
                     (#:settei   #:almighty-settei)
-                    (#:database #:shiso/database))
+                    (#:database #:shiso/database)
+                    (#:static   #:shiso/static)
+                    (#:mail-queue #:shiso/mail-queue))
   (:export
    #:register-command
    #:run-cli
@@ -127,4 +129,88 @@ the :database/ settings; SERVE is the app's. Built-in commands (e.g.
                                      :description "only the settings not at their defaults"
                                      :long-name "changed"
                                      :key :changed))
+ :needs-db nil)
+
+(defun quit-on-error (thunk)
+  "Call THUNK. On an error, print it and exit with status 1."
+  (handler-case (funcall thunk)
+    (error (e)
+      (format *error-output* "~&~A~%" e)
+      (uiop:quit 1))))
+
+;; :needs-db nil: MIGRATE connects for itself. SETUP-DATABASE would also run
+;; the application's :after-database, which may read a table that the
+;; migration has yet to change.
+(register-command
+ "migrate"
+ (lambda (cmd)
+   (let ((models (clingon:command-arguments cmd)))
+     (quit-on-error
+      (lambda ()
+        (if (clingon:getopt cmd :dry-run)
+            (apply #'database:show-migrations models)
+            (apply #'database:migrate models))))))
+ :description "Change the database's tables to match the models: all of them, or the ones named."
+ :usage "[MODEL]..."
+ :options (list (clingon:make-option :flag
+                                     :description "print the SQL without running it"
+                                     :long-name "dry-run"
+                                     :key :dry-run))
+ :needs-db nil)
+
+(register-command
+ "collect-static"
+ (lambda (cmd)
+   (let ((target (clingon:getopt cmd :target)))
+     (quit-on-error
+      (lambda ()
+        (apply #'static:collect-static
+               :hash (clingon:getopt cmd :hash)
+               (and target
+                    (list :target (merge-pathnames (uiop:ensure-directory-pathname target)
+                                                   (uiop:getcwd)))))))))
+ :description "Copy each module's static files into one directory, for a web server to serve."
+ :options (list (clingon:make-option :flag
+                                     :description "also write content-hashed copies and staticfiles.json, for CACHED-STATIC"
+                                     :long-name "hash"
+                                     :key :hash)
+                (clingon:make-option :string
+                                     :description "the directory to copy into (default: static/)"
+                                     :long-name "target"
+                                     :key :target))
+ :needs-db nil)
+
+(defun print-mail-queue ()
+  "Print how many messages the email queue holds in each state, and the ones
+it gave up on."
+  (destructuring-bind (&key pending sending sent failed) (mail-queue:mail-queue-counts)
+    (format t "~&Pending: ~d~%Sending: ~d~%Sent:    ~d~%Failed:  ~d~%" pending sending sent failed))
+  (dolist (message (mail-queue:failed-mail))
+    (destructuring-bind (&key id created-at recipients attempts error) message
+      (multiple-value-bind (second minute hour day month year) (decode-universal-time created-at 0)
+        (format t "~%~d  ~4,'0d-~2,'0d-~2,'0d ~2,'0d:~2,'0d:~2,'0dZ  to~{ ~a~^,~}  (~d tr~:@p)~%    ~a~%"
+                id year month day hour minute second recipients attempts error)))))
+
+;; :needs-db nil: the queue has a database of its own.
+(register-command
+ "email-queue"
+ (lambda (cmd)
+   (quit-on-error
+    (lambda ()
+      (let ((retry (clingon:getopt cmd :retry-failed))
+            (send (clingon:getopt cmd :send)))
+        (when retry
+          (format t "~&Queued ~d failed message~:p again.~%" (mail-queue:retry-failed-mail)))
+        (when send
+          (format t "~&Sent ~d message~:p.~%" (mail-queue:send-queued-mail)))
+        (print-mail-queue)))))
+ :description "Show the email queue: how many messages wait, were sent or failed, and why each failed one did."
+ :options (list (clingon:make-option :flag
+                                     :description "queue the failed messages again"
+                                     :long-name "retry-failed"
+                                     :key :retry-failed)
+                (clingon:make-option :flag
+                                     :description "send the messages that are due now, without waiting for the server"
+                                     :long-name "send"
+                                     :key :send))
  :needs-db nil)

@@ -246,7 +246,7 @@ work without changes here.
 * Later
 
 - *A =shiso sitemap= command* that writes the files into =static/=, for
-  a reverse proxy to serve without Lisp, as =collectstatic= does. It
+  a reverse proxy to serve without Lisp, as =collect-static= does. It
   needs step 0, since it runs with no request.
 - *A =Sitemap:= line in =robots.txt=.* Shiso doesn't serve =robots.txt=
   today. A how-to can show a one-route module that does.

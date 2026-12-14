@@ -143,6 +143,6 @@ failing. Setting this replaces all four."
 ;;; Static files
 
 (settei:define-setting :static/manifest settei:pathname-setting
-  "The staticfiles.json manifest COLLECTSTATIC writes and CACHED-STATIC
+  "The staticfiles.json manifest COLLECT-STATIC writes and CACHED-STATIC
 reads. Without one, static/staticfiles.json in the directory the server runs
 in.")

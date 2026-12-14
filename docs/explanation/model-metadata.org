@@ -263,10 +263,9 @@ Existing instances continue to satisfy =typep=. Their slot values
 remain as they were. Querying brings fresh instances of the new
 class.
 
-What it /doesn't/ do is migrate the database schema. Mito won't
-notice you added a column unless you call =mito:migrate-table=
-or recreate the table. In development, drop the SQLite file and
-restart; in production, run a migration.
+What it /doesn't/ do is migrate the database schema. The table
+keeps its old columns until you run =<app> migrate=, or
+=(shiso:migrate)= in the REPL. See [[file:../how-to/deploy.org][How to deploy a Shiso app]].
 
 * See also
 

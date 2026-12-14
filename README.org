@@ -194,6 +194,8 @@ invocation serves; subcommands run management tasks.
 
 #+begin_src bash
 ./myapp createsuperuser [EMAIL]
+./myapp migrate [--dry-run] [MODEL]...
+./myapp collect-static [--hash] [--target DIR]
 ./myapp --help
 #+end_src
 

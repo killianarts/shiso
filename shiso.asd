@@ -29,7 +29,7 @@
                :trivia
                ;; Auth
                :cl-pass
-               ;; Content hashing for cached-static / collectstatic :hash
+               ;; Content hashing for cached-static / collect-static :hash
                :ironclad
                ;; CLI
                :clingon
@@ -41,9 +41,19 @@
                :flexi-streams
                ;; Request timing: SQL hooks, response sizes
                :dbi
+               ;; Migrations: statements shown as SQL
+               :sxql
                :trivial-utf-8
                ;; Sitemaps: <lastmod> dates
                :local-time
+               ;; Email: building messages, and sending them over SMTP
+               :almighty-email
+               :almighty-smtp
+               :bordeaux-threads
+               ;; The email queue's database. dbd-sqlite3 also needs it, and
+               ;; cl-dbi loads that only when a program first connects.
+               :sqlite
+               :dbd-sqlite3
                )
   :components ((:module "src"
                 :serial t
@@ -55,6 +65,10 @@
                  ;; Before routing: DEFINE-APPLICATION's expansion names
                  ;; shiso/errors symbols.
                  (:file "errors")
+                 ;; Email: after errors, whose log it writes to; before auth,
+                 ;; so password resets can send it.
+                 (:file "mail")
+                 (:file "mail-queue")
                  ;; Before routing: routes record their names for the log.
                  (:file "timing")
                  (:file "routing")
@@ -132,7 +146,8 @@
   :in-order-to ((test-op (test-op "shiso/tests"))))
 
 (defsystem "shiso/tests"
-  :depends-on (:shiso :lisp-unit2 :alexandria)
+  ;; almighty-smtp/tests: its fake SMTP server, for the email tests.
+  :depends-on (:shiso :lisp-unit2 :alexandria :almighty-smtp/tests)
   :components ((:module "t"
                 :serial t
                 :components
@@ -147,8 +162,11 @@
                  (:file "auth")
                  (:file "static")
                  (:file "settings")
+                 (:file "database")
                  (:file "errors")
-                 (:file "timing"))))
+                 (:file "timing")
+                 (:file "mail")
+                 (:file "mail-queue"))))
   :perform (test-op (o s)
                     (uiop:symbol-call :lisp-unit2 :run-tests
                                       :package :shiso/t/routes)
@@ -173,7 +191,13 @@
                     (uiop:symbol-call :lisp-unit2 :run-tests
                                       :package :shiso/t/settings)
                     (uiop:symbol-call :lisp-unit2 :run-tests
+                                      :package :shiso/t/database)
+                    (uiop:symbol-call :lisp-unit2 :run-tests
                                       :package :shiso/t/errors)
                     (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/timing)))
+                                      :package :shiso/t/timing)
+                    (uiop:symbol-call :lisp-unit2 :run-tests
+                                      :package :shiso/t/mail)
+                    (uiop:symbol-call :lisp-unit2 :run-tests
+                                      :package :shiso/t/mail-queue)))
 

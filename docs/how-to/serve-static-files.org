@@ -3,7 +3,7 @@
 
 Shiso ships a static-file middleware that handles =/static/*= without
 configuration. There are two layouts: per-module in development, a
-single tree after =collectstatic= in production.
+single tree after =collect-static= in production.
 
 * Layouts
 
@@ -41,7 +41,7 @@ myapp/
 #+end_example
 
 The runtime checks the project-wide =static/= directory first, then
-falls back to module directories. After =collectstatic=, the project
+falls back to module directories. After =collect-static=, the project
 directory contains everything; you can ship a tarball with just it
 and =static/= will satisfy every request.
 
@@ -64,15 +64,15 @@ For an absolute URL (full =https://host/static/…=) use:
 ;; => "https://blog.example.com/static/blog/cover.jpg"
 #+end_src
 
-* Running =collectstatic=
+* Running =collect-static=
 
 From a REPL with your app loaded:
 
 #+begin_src lisp
-(shiso:collectstatic)
+(shiso:collect-static)
 ;; static files are copied to ./static/
 
-(shiso:collectstatic :hash t)
+(shiso:collect-static :hash t)
 ;; also writes stem.<hash>.ext siblings + staticfiles.json
 #+end_src
 
@@ -80,7 +80,7 @@ The default target is =./static/= under the current working
 directory. Override:
 
 #+begin_src lisp
-(shiso:collectstatic :target #P"/var/www/myapp/static/" :hash t)
+(shiso:collect-static :target #P"/var/www/myapp/static/" :hash t)
 #+end_src
 
 The function walks every registered module, copies the contents of
@@ -88,7 +88,7 @@ each module's =static/= directory into =<target>/<module-name>/=,
 and prints one line per module copied. With =:hash t= it also emits
 a fingerprint for each file (see [[*Cache-busting with =cached-static=][cache-busting]]).
 
-Run =collectstatic= as part of your deploy script — after building
+Run =collect-static= as part of your deploy script — after building
 the binary and before booting it.
 
 * Cache-busting with =cached-static=
@@ -108,10 +108,10 @@ you need the URL to change when the file changes.
 The query string is the file's mtime. Editing the file in place
 makes the next page render a new URL so the browser refetches.
 
-** Production (after hashed collectstatic)
+** Production (after hashed collect-static)
 
 #+begin_src lisp
-(shiso:collectstatic :hash t)
+(shiso:collect-static :hash t)
 ;; copies unhashed + hashed siblings, writes static/staticfiles.json
 
 (shiso:cached-static "blog/blog.css")
@@ -124,7 +124,7 @@ required when a reverse proxy serves =/static= without Lisp. Leave
 working.
 
 Unknown paths fall back to the unversioned URL and warn once; they
-never signal an error. After re-running =collectstatic= in a live
+never signal an error. After re-running =collect-static= in a live
 image, call =(shiso/static:reload-manifest)= so =cached-static= sees
 the new map.
 
@@ -136,10 +136,10 @@ the new map.
   loads fonts or images via =url(...)=, those stay unhashed for now;
   either in-line them, host them with long-cache unversioned
   =no-cache=, or wait for a later release.
-- If your deploy Makefile reimplements =collectstatic= (e.g. a shell
+- If your deploy Makefile reimplements =collect-static= (e.g. a shell
   =tar= mirror so the build never boots Lisp), that path must also
   write hashed siblings and =staticfiles.json= or the app and the
-  files on disk will disagree. Prefer calling =(shiso:collectstatic
+  files on disk will disagree. Prefer calling =(shiso:collect-static
   :hash t)= from the build.
 
 Reverse-proxy =Cache-Control= for hashed vs unversioned paths is

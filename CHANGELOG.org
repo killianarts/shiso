@@ -10,8 +10,8 @@ highlights; the sections after them list every change.
 
 * Unreleased
 
-Run a Shiso site in production with less risk, and in more than one
-language.
+Run a Shiso site in production with less risk, in more than one
+language, and send email from it.
 
 - *Settings.* Configure Shiso and every module in one file with
   =shiso:configure=, and give each machine its own values in its
@@ -22,6 +22,9 @@ language.
   of committed files and logs.
 - *Start-up.* =shiso:start= sets up the server and the database for
   you, so your application has less code to maintain.
+- *Schema changes.* After you change a model, run =<app> migrate= to
+  update its table, with no migration files to write. Read the SQL
+  first with =--dry-run=.
 - *Languages.* Serve your site in any language, or several, including
   Shiso's own text. Your code calls =shiso:translate=, and translators
   work in their own files.
@@ -34,8 +37,14 @@ language.
 - *Routing.* Controllers receive URL parameters already checked and
   converted, as in ="/<int:id>"=, so they need less code. Redirects
   and logins work in modules mounted at a prefix.
+- *Sessions.* Remember a visitor's choices between requests, such as
+  the items in a cart, with =shiso:session-value=.
 - *Search.* Use =shiso:define-sitemap= to create a sitemap, allowing
   search engines to find your pages.
+- *Email.* Send welcome messages, receipts and other email with
+  =shiso:send-mail=, without making visitors wait for your mail
+  server. Messages wait in a queue that survives restarts, and Shiso
+  retries the ones that fail.
 - *Speed.* See where each request's time goes, in Lisp, the database
   or the network, so you fix the slow part. Name your own phases with
   =shiso:with-timing=.
@@ -144,6 +153,16 @@ language.
 - =shiso:site-origin= returns the site's scheme and host.
 - =<app> settings [--changed]= lists the application's settings with
   their sources and documentation, secrets masked.
+- =<app> migrate= changes the database's tables to match the models.
+  =--dry-run= prints the SQL without running it. From Lisp, call
+  =shiso:migrate= and =shiso:show-migrations=. Pass model names to
+  migrate only those models.
+- =<app> collect-static [--hash] [--target DIR]= runs
+  =shiso:collect-static= from the application's binary, so a build no
+  longer needs a separate Lisp session to collect static files.
+- =shiso:session-value= reads a value from the current request's
+  session, and =setf= of it stores one. =shiso:delete-session= deletes
+  the session and its cookie.
 - New projects include =src/settings.lisp= and a git-ignored =.env=
   that sets =SHISO_ENV=development=.
 - Internationalization with Fluent:
@@ -162,6 +181,38 @@ language.
   - Dates aren't localized for display. =local-time= still handles
     instants and widgets.
   - See tutorial 7 and the how-to, reference and explanation chapters.
+- Email, in =src/mail.lisp=:
+  - Send a message with =shiso:send-mail=, or build one with
+    =make-email= and send it with =send-email=. A list of messages
+    shares one SMTP connection.
+  - HTML with a plain-text part, attachments with =add-attachment=,
+    and images in the HTML with =add-inline=.
+  - Five backends, chosen by =:email/backend=: =:queue= in
+    production, =:console= in development and =:memory= in tests.
+    =:smtp= sends at once, and =:file= writes =.eml= files.
+  - The =:queue= backend saves each message in an SQLite database of
+    its own, =db/email.db=, and returns at once. A thread that
+    =shiso:start= starts sends it, and tries again later when the
+    server can't take it. Messages still waiting are sent after a
+    restart.
+  - Email sent in a request that writes goes only once the request's
+    changes are saved. A request that fails sends none.
+  - =<app> email-queue= shows the queue and the failed messages, and
+    =--retry-failed= queues them again.
+  - Tests read the =:memory= backend's messages with =shiso:outbox=.
+  - Every backend writes each message as SMTP would, so a bad message
+    fails in development too.
+  - SMTP settings: =:email/host=, =:email/port=, =:email/security=
+    (STARTTLS by default), =:email/user=, the secret
+    =:email/password=, =:email/default-from= and =:email/timeout=.
+  - Queue settings: =:email/queue-database=, =:email/max-attempts=
+    and =:email/keep-sent-days=.
+  - TLS certificates are checked, and must name the host.
+  - =mail-invalid= and =mail-not-sent= tell a bad message from a failed
+    delivery. =:fail-silently t= logs the error instead.
+  - Shiso builds messages with the new almighty-email library and sends
+    them with the new almighty-smtp. Both are MIT-licensed.
+  - See the how-to "Send email".
 
 ** Fixed
 
@@ -213,9 +264,27 @@ language.
    code, or move the pragmas to =:database/sqlite-pragmas=. =shiso:start=
    connects again, and the pragmas you set are lost with your
    connection.
+9. Replace =shiso:collectstatic= with =shiso:collect-static= in your
+   build scripts and Makefiles.
+10. Copy =almighty-smtp= and =almighty-email= into your project's
+    =vendored/= directory, as you do =almighty-html=. =vend get=
+    doesn't fetch them.
+11. Copy cl-sqlite into your project's =vendored/= directory, as
+    =vendored/cl-sqlite/=. Shiso now depends on =sqlite= and
+    =dbd-sqlite3= directly, for the email queue.
+12. Install the SQLite library, =libsqlite3=, on your server, even if
+    your application uses Postgres.
+13. To send email in production, set =:email/host=, =:email/user= and
+    =:email/default-from=, and set =SHISO_EMAIL_PASSWORD= in the
+    server's environment.
+14. Keep =db/email.db= between deployments, or set
+    =SHISO_EMAIL_QUEUE_DATABASE= to a path that lasts. It holds the
+    email waiting to be sent.
 
 ** Changed
 
+- =shiso:collectstatic= is renamed =shiso:collect-static=, to match the
+  =collect-static= command.
 - Each request writes an access-log line to standard output. Set
   =:server/access-log= to =:off= to stop it.
 - Shiso sets =journal_mode=WAL=, =synchronous=NORMAL=,

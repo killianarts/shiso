@@ -97,14 +97,14 @@
   (assert-equal "/static/home/bar.css"
                 (shiso:static "home/bar.css")))
 
-(define-test collectstatic-without-hash-no-manifest ()
+(define-test collect-static-without-hash-no-manifest ()
   (with-clean-static-state
     (with-temp-dir (dir)
       (let* ((mod-static (merge-pathnames "modstatic/" dir))
              (target (merge-pathnames "out/" dir)))
         (write-text (merge-pathnames "bar.css" mod-static) "a{}")
         (register-test-module :home mod-static)
-        (shiso:collectstatic :target target)
+        (shiso:collect-static :target target)
         (assert-true (uiop:file-exists-p
                       (merge-pathnames "home/bar.css" target)))
         (assert-false (uiop:file-exists-p
@@ -114,7 +114,7 @@
                       (length (uiop:directory-files
                                (merge-pathnames "home/" target))))))))
 
-(define-test collectstatic-with-hash-writes-manifest ()
+(define-test collect-static-with-hash-writes-manifest ()
   (with-clean-static-state
     (with-temp-dir (dir)
       (let* ((mod-static (merge-pathnames "modstatic/" dir))
@@ -123,7 +123,7 @@
         (write-text src "body{color:blue}")
         (write-text (merge-pathnames "img/logo.png" mod-static) "PNGDATA")
         (register-test-module :home mod-static)
-        (shiso:collectstatic :target target :hash t)
+        (shiso:collect-static :target target :hash t)
         (let* ((hash (shiso/static::file-content-hash src))
                (hashed-name (shiso/static::hashed-filename "bar.css" hash))
                (hashed-path (merge-pathnames
@@ -142,7 +142,7 @@
                           (gethash "home/bar.css" m))
             (assert-true (gethash "home/img/logo.png" m))))))))
 
-(define-test collectstatic-hash-changes-with-content ()
+(define-test collect-static-hash-changes-with-content ()
   (with-clean-static-state
     (with-temp-dir (dir)
       (let* ((mod-static (merge-pathnames "modstatic/" dir))
@@ -150,10 +150,10 @@
              (src (merge-pathnames "bar.css" mod-static)))
         (write-text src "v1")
         (register-test-module :home mod-static)
-        (shiso:collectstatic :target target :hash t)
+        (shiso:collect-static :target target :hash t)
         (let ((h1 (gethash "home/bar.css" shiso/static::*static-manifest*)))
           (write-text src "v2-changed")
-          (shiso:collectstatic :target target :hash t)
+          (shiso:collect-static :target target :hash t)
           (let ((h2 (gethash "home/bar.css" shiso/static::*static-manifest*)))
             (assert-false (equal h1 h2))
             ;; Old hashed file still present (no prune)

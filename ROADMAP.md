@@ -14,7 +14,8 @@
   per-machine values from the environment and `:secret t` settings
 - **Start-up** -- `shiso:start` sets up the server and the database
 - **Sessions & CSRF** -- session and CSRF middleware in the standard stack;
-  mount a module with `:sessions nil` to serve it without sessions
+  `session-value` and `delete-session`; mount a module with
+  `:sessions nil` to serve it without sessions
 - **Authentication & Authorization** -- `user` model with password hashing,
   `authenticate`, `login-user`, `logout-user`, `current-user`,
   `login-required` and `staff-required` guards, `createsuperuser`
@@ -25,8 +26,13 @@
 - **Static Files** -- cached static files and their middleware
 - **Request Timing** -- `Server-Timing` header, access log, slow-request and
   N+1 query logging, `shiso:with-timing`
+- **Database Migrations** -- `shiso:migrate` and `shiso:show-migrations`,
+  and the `migrate [--dry-run]` command, built on Mito's auto-migration
 - **Sitemaps** -- `define-sitemap` sections served by the `shiso-sitemaps`
   module at `/sitemap.xml`, paged past 50,000 URLs
+- **Email** -- `shiso:send-mail` with SMTP, console, file and memory
+  backends; a queue in its own SQLite file sends in the background and
+  retries; the `email-queue` command
 
 ## Near-term
 
@@ -36,16 +42,10 @@
 - Admin template rework: responsive layout, sortable tables, row actions, flash messages
 - Wire up unused admin config: filtering, search, pagination, ordering, fieldsets, readonly
 
-### Middleware & Sessions
+### Middleware
 - `:middleware` option in `define-application` for user-supplied Lack middleware
-- Public session accessors: `session-value`, `delete-session`
 
 ## Medium-term
-
-### Database Migrations
-- `shiso:start` creates missing tables but doesn't change existing ones
-- `shiso:migrate` — run Mito migrations for all registered models
-- `shiso:show-migrations` — preview pending SQL
 
 ### Testing Utilities
 - Public test client: send requests through a Lack app without a server
@@ -54,16 +54,14 @@
 
 ### CLI / Management Commands
 - Built on clingon; `register-command` adds management commands
-- `new-application`, `new-module` and `createsuperuser` exist
-- Still to do: `new-deploy` (stubbed), `migrate`, `collectstatic`, `shell`
+- `new-application`, `new-module`, `createsuperuser`, `settings`,
+  `migrate` and `collect-static` exist
+- Still to do: `new-deploy` (stubbed), `shell`
 
 ### File Uploads
 - `file-field` form field, local filesystem storage, upload validation
 
 ## Long-term
-
-### Email
-- SMTP delivery via `cl-smtp`, configured through `shiso:configure`
 
 ### Caching
 - Key-value cache with in-memory and Redis backends

@@ -205,3 +205,55 @@ so we resolve the symbol explicitly."
     (assert-true guard "shiso-admin should carry a guard spec")
     (assert-equal :staff (getf guard :require)
                   "admin guard should require :staff")))
+
+;;; ----------------------------------------------------------------------
+;;; Session values — on a request env, as the session middleware leaves it.
+
+(defun session-env (&optional (session (make-hash-table :test 'equal)))
+  "A request env with SESSION, or with no session when SESSION is NIL."
+  (list :request-method :get
+        :path-info "/"
+        :headers (make-hash-table :test 'equal)
+        :lack.session session
+        :lack.session.options (list :id "session-id")))
+
+(defmacro with-request-env ((env) &body body)
+  `(let ((shiso/requests:*request* (lack/request:make-request ,env)))
+     ,@body))
+
+(define-test session-value-reads-and-stores ()
+  (let ((env (session-env)))
+    (with-request-env (env)
+      (assert-equal '(nil nil) (multiple-value-list (shiso:session-value :color)))
+      (assert-equal '("none" nil)
+                    (multiple-value-list (shiso:session-value :color "none")))
+      (assert-equal "blue" (setf (shiso:session-value :color) "blue"))
+      (assert-equal '("blue" t) (multiple-value-list (shiso:session-value :color "none")))
+      ;; A stored NIL is present.
+      (setf (shiso:session-value :cart) nil)
+      (assert-equal '(nil t) (multiple-value-list (shiso:session-value :cart :empty)))
+      (assert-equal "blue" (gethash :color (getf env :lack.session))))))
+
+(define-test delete-session-clears-and-expires ()
+  (let ((env (session-env)))
+    (with-request-env (env)
+      (setf (shiso:session-value :color) "blue")
+      (shiso:delete-session)
+      (assert-false (nth-value 1 (shiso:session-value :color)))
+      (assert-eql 0 (hash-table-count (getf env :lack.session)))
+      (assert-true (getf (getf env :lack.session.options) :expire)))))
+
+(define-test logout-user-deletes-the-session ()
+  (let ((env (session-env)))
+    (with-request-env (env)
+      (setf (shiso:session-value :user-id) 7)
+      (shiso:logout-user)
+      (assert-eql 0 (hash-table-count (getf env :lack.session)))
+      (assert-true (getf (getf env :lack.session.options) :expire)))))
+
+(define-test session-values-without-a-session ()
+  (with-request-env ((session-env nil))
+    (assert-equal '(:none nil) (multiple-value-list (shiso:session-value :color :none)))
+    (assert-error 'error (setf (shiso:session-value :color) "blue"))
+    ;; Does nothing, and signals nothing.
+    (shiso:delete-session)))

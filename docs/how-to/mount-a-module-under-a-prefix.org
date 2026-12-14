@@ -80,7 +80,7 @@ plus every registered module's =static/= sub-directory.
 That means a module at =src/modules/blog/= with a
 =src/modules/blog/static/blog-cover.jpg= file is reachable at
 =/static/blog/blog-cover.jpg= during development. After
-=(shiso:collectstatic)= it's copied to the project's =static/=
+=(shiso:collect-static)= it's copied to the project's =static/=
 directory, and the same URL serves it from there. See [[file:serve-static-files.org][serve static
 files]] for the production flow.
 

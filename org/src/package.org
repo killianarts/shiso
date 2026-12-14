@@ -41,7 +41,7 @@ prefix.
                 #:stop)
 
   (:import-from #:shiso/static
-                #:collectstatic)
+                #:collect-static)
 
   (:import-from #:shiso/utils
                 #:http-response
@@ -116,7 +116,7 @@ prefix.
    #:current-path
    #:static
    #:absolute-url
-   #:collectstatic
+   #:collect-static
 
    ;; Models
    ;; Structs

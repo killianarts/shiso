@@ -11,7 +11,7 @@ lookup strategy:
   JS, images) and, in production, collected module assets.
 - *Per-module*: Each module can have its own =static/= directory alongside its
   source files. In development, the middleware searches these directories
-  directly. In production, =collectstatic= copies them into the project's
+  directly. In production, =collect-static= copies them into the project's
   =static/<module-name>/= directory so everything is served from one place.
 
 =cached-static= optionally returns content-hashed URLs (production manifest)
@@ -31,7 +31,7 @@ dependency. =ironclad= provides SHA-256 for content fingerprints.
                 #:should-handle
                 #:serve-path)
   (:export
-   #:collectstatic
+   #:collect-static
    #:make-static-middleware
    #:module-static-roots
    #:cached-static
@@ -41,7 +41,7 @@ dependency. =ironclad= provides SHA-256 for content fingerprints.
 #+end_src
 
 See =src/static.lisp= for the full implementation: content hashing,
-=staticfiles.json= manifest I/O, =collectstatic :hash t=, =cached-static=,
+=staticfiles.json= manifest I/O, =collect-static :hash t=, =cached-static=,
 and middleware resolution of hashed filenames.
 
 * Module Static Roots
@@ -59,7 +59,7 @@ Given a relative path (already stripped of the =/static/= prefix), search:
 3. *Hashed fallback*: if the basename looks like =stem.<8–12 hex>.ext=, strip
    the hex segment and retry (dev middleware serving manifest URLs)
 
-* collectstatic
+* collect-static
 
 Copy every registered module's =static/= into =TARGET/<module-name>/=.
 With =:hash t=, also write =stem.<hash>.ext= siblings and

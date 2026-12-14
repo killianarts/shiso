@@ -16,6 +16,8 @@
    #:session-options-from-env
    #:current-user-from-env
    ;; Public API for controllers
+   #:session-value
+   #:delete-session
    #:current-user
    #:authenticatedp
    #:login-user
@@ -108,16 +110,52 @@ USER."
     (user:touch-last-login user)
     user))
 
-(defun logout-user ()
-  "Log out the current user: clear session contents and mark it expired
-so the cookie is removed and the row deleted on response finalize."
+(defun request-session ()
+  "The current request's session hash table, or NIL when the request has
+none: under a mount DEFINE-APPLICATION gave :sessions nil, or under /static/."
+  (session-from-env (request-env)))
+
+(defun session-value (key &optional default)
+  "Return the value stored under KEY in the current request's session, or
+DEFAULT when there is none. The second value is true when KEY is present,
+as with GETHASH. In a request without a session, return DEFAULT.
+
+Keys are compared with EQUAL: use keywords or strings. Store numbers,
+strings, symbols and lists of them, such as an ID, rather than a model
+instance: the session is written to the database between requests."
+  (let ((session (request-session)))
+    (if session
+        (gethash key session default)
+        (values default nil))))
+
+(defun (setf session-value) (value key)
+  "Store VALUE under KEY in the current request's session, and return VALUE.
+The session is saved, and its cookie sent, at the end of the request.
+Signals an error in a request without a session."
+  (let ((session (request-session)))
+    (unless session
+      (error "This request has no session, so SESSION-VALUE can't store ~S. ~
+Requests under /static/, and under a mount given :sessions nil, have none."
+             key))
+    (setf (gethash key session) value)))
+
+(defun delete-session ()
+  "Delete the current request's session: its values, its database row and
+the browser's cookie. The next request starts a new session. A value
+stored later in the same request is lost with the session. Does nothing in
+a request without a session."
   (let* ((env (request-env))
          (session (session-from-env env)))
-    (when session (clrhash session))
-    (let ((opts-cell (cdr (member :lack.session.options env))))
-      (when opts-cell
-        (setf (getf (car opts-cell) :expire) t))))
+    (when session
+      (clrhash session)
+      (let ((opts-cell (cdr (member :lack.session.options env))))
+        (when opts-cell
+          (setf (getf (car opts-cell) :expire) t)))))
   (values))
+
+(defun logout-user ()
+  "Log out the current user by deleting the session: see DELETE-SESSION."
+  (delete-session))
 
 (defun authenticate (email plaintext-password)
   "Return the user matching EMAIL + PLAINTEXT-PASSWORD, or NIL.

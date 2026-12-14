@@ -45,20 +45,21 @@ anything except =true=, or pass =:debugp nil= explicitly.
 
 * Static files
 
-Run =collectstatic= as part of the build. Pass =:hash t= when the
-app uses =shiso:cached-static= so fingerprinted filenames and
-=staticfiles.json= land on disk (the reverse proxy reads files
-directly — hashed URLs must be real paths):
+Run =collect-static= after each build, from the project directory on
+the machine that built the binary. It copies each module's =static/=
+directory into the project's =static/= directory. Each module records
+where its =static/= directory is when it compiles. So on another
+machine, the command finds nothing to copy. Pass
+=--hash= when the app uses =shiso:cached-static=. Then the
+fingerprinted files and =staticfiles.json= exist on disk, where the
+reverse proxy can serve them:
 
 #+begin_src bash
-sbcl --non-interactive --load build.lisp \
-     --eval '(asdf:load-system :myapp)' \
-     --eval '(myapp:setup-database)' \
-     --eval '(shiso:collectstatic :hash t)' \
-     --eval '(uiop:quit)'
+./myapp collect-static --hash
 #+end_src
 
-Without hashing, =(shiso:collectstatic)= still works as before.
+=--target DIR= copies into =DIR= instead of =./static/=. From Lisp,
+call =(shiso:collect-static :hash t)=.
 
 Now =./static/= contains everything — ship it alongside the binary.
 A reverse proxy can serve it directly, skipping the Lisp server
@@ -159,17 +160,38 @@ The =shiso_session= and =shiso_user= tables work on Postgres
 without changes. Application tables likewise — Mito's DDL is
 backend-aware.
 
+* The email queue
+
+In production, Shiso keeps email waiting to be sent in an SQLite
+database of its own, =db/email.db=. It uses SQLite even when your
+application uses Postgres, so the server needs the SQLite library,
+=libsqlite3=.
+
+Keep =db/email.db= between deployments, as you keep your other data.
+Messages still waiting in it are sent when the server starts again.
+To keep it elsewhere, set =SHISO_EMAIL_QUEUE_DATABASE=. See the
+how-to "Send email".
+
 * Schema migrations
 
-For development, =mito:ensure-table-exists= is enough. For
-production schema changes:
+When the server starts, Shiso makes the tables that are missing. It
+doesn't change a table that exists. After you change a model, run
+=migrate= to make its table match:
 
-- Generate a migration: =(mito:generate-migrations …)=
-- Inspect the SQL it produces.
-- Apply with =mito:migrate-table= or out-of-band with =psql=.
+#+begin_src bash
+./myapp migrate --dry-run   # print the SQL, and change nothing
+./myapp migrate             # run it
+./myapp migrate article     # only the article model's table
+#+end_src
 
-Mito's migration support handles column additions cleanly;
-destructive changes (renames, type narrowing) need manual review.
+From Lisp, call =(shiso:show-migrations)= and =(shiso:migrate)=.
+
+Read the SQL from =--dry-run= before you migrate a production
+database, and back the database up first. A column you remove from a
+model is dropped with its data. Mito can't detect a renamed column:
+it drops the old column and adds a new, empty one. On SQLite, Mito
+rebuilds a changed table: it copies the rows into a new table, then
+drops the old one.
 
 * Health check
 

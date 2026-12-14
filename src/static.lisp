@@ -5,7 +5,7 @@
                 #:should-handle
                 #:serve-path)
   (:export
-   #:collectstatic
+   #:collect-static
    #:make-static-middleware
    #:module-static-roots
    #:cached-static
@@ -187,7 +187,7 @@ Returns the hash-table, or :ABSENT if the file is missing."
 (defun reload-manifest (&optional (path (or *static-manifest-path*
                                             (default-manifest-path))))
   "Force-reload the staticfiles manifest from PATH (or the default).
-Intended for REPL use after re-running collectstatic in a live image."
+Intended for REPL use after re-running collect-static in a live image."
   (setf *static-manifest* nil)
   (load-manifest path))
 
@@ -265,7 +265,7 @@ MODULE-ROOTS is an alist of (module-name . pathname) from module-static-roots.
 
 Request flow for /static/books/cover.png:
   1. Strip /static/ prefix → 'books/cover.png'
-  2. Check project-root/books/cover.png (handles collectstatic case)
+  2. Check project-root/books/cover.png (handles collect-static case)
   3. Check module 'books' static dir for cover.png (handles dev case)
   4. If path looks hashed (stem.<hex>.ext), strip hash and retry
   5. Not found → pass to inner app"
@@ -287,7 +287,7 @@ Request flow for /static/books/cover.png:
                   (funcall app env)))
             (funcall app env))))))
 
-;;; collectstatic --------------------------------------------------------------
+;;; collect-static --------------------------------------------------------------
 
 (defun copy-one-static-file (src-file dest-file &key hash manifest-table logical-key)
   "Copy SRC-FILE to DEST-FILE. When HASH is true, also write a hashed sibling
@@ -335,7 +335,7 @@ and record LOGICAL-KEY → hashed-relative in MANIFEST-TABLE."
            (dolist (file (uiop:directory-files subdir))
              (process-file file src-path target-subdir))))))))
 
-(defun collectstatic (&key (target (merge-pathnames "static/" (uiop:getcwd)))
+(defun collect-static (&key (target (merge-pathnames "static/" (uiop:getcwd)))
                            (hash nil))
   "Copy each registered module's static/ directory into TARGET/<module-name>/.
 After running this, the project-wide static/ directory contains everything
@@ -363,7 +363,7 @@ logical paths to hashed paths. Old hashed files are left in place
     (when hash
       (let ((manifest-path (merge-pathnames "staticfiles.json" target)))
         (write-manifest manifest-path manifest)
-        ;; Keep runtime in sync if collectstatic runs in a live image.
+        ;; Keep runtime in sync if collect-static runs in a live image.
         (setf *static-manifest* manifest
               *static-manifest-path* manifest-path)
         (format t "Manifest → ~A (~D entries)~%"
@@ -380,7 +380,7 @@ logical paths to hashed paths. Old hashed files are left in place
 (defun cached-static (path)
   "Return a cache-busting URL for static PATH (e.g. \"home/bar.css\").
 
-With a staticfiles.json manifest (production after collectstatic :hash t):
+With a staticfiles.json manifest (production after collect-static :hash t):
   look up PATH and return \"/static/<hashed>\". Unknown paths fall back to
   the unversioned URL and warn once.
 

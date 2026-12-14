@@ -3,7 +3,8 @@
   (:local-nicknames (#:settei #:almighty-settei)
                     (#:utils #:shiso/utils)
                     (#:models #:shiso/models))
-  (:export #:setup-database #:connect-database #:*after-database*))
+  (:export #:setup-database #:connect-database #:*after-database*
+           #:migrate #:show-migrations))
 
 (in-package #:shiso/database)
 
@@ -51,15 +52,93 @@ the :database/sqlite-pragmas."
       (setf *connected-to* arguments))
     mito:*connection*))
 
+(defun make-tables ()
+  "Make the tables that aren't there: the session table, and each model's.
+A table that is there isn't changed."
+  (utils:ensure-session-table :table-name "shiso_session")
+  (dolist (name (models:all-models))
+    (mito:ensure-table-exists (models:model-class name))))
+
 (defun setup-database ()
   "Connect to the database, and make the tables that aren't there: the
 session table, and each model's. A table that is there isn't changed, so a
 changed model needs a migration. Then call the application's
 *AFTER-DATABASE*."
   (connect-database)
-  (utils:ensure-session-table :table-name "shiso_session")
-  (dolist (name (models:all-models))
-    (mito:ensure-table-exists (models:model-class name)))
+  (make-tables)
   (when *after-database*
     (funcall *after-database*))
   mito:*connection*)
+
+;;; Migrations ---------------------------------------------------------------
+;;;
+;;; Mito compares each model's class with its table in the database, and
+;;; writes the SQL that makes the table match. There are no migration files.
+
+(defun migration-models (models)
+  "MODELS, after checking that each names a model, or every registered
+model, in alphabetical order, when MODELS is empty."
+  (if models
+      (dolist (name models models)
+        (unless (models:model-class name)
+          (error "There's no model named ~S to migrate." name)))
+      (sort (models:all-models) #'string< :key #'symbol-name)))
+
+(defun pending-statements (class)
+  "The SQL statements that make CLASS's table match CLASS: the table's
+definition when there's no table, else Mito's migration expressions."
+  (if (mito.db:table-exists-p mito:*connection* (mito.class:table-name class))
+      (mito:migration-expressions class)
+      (mito:table-definition class)))
+
+(defun statement-sql (statement)
+  "STATEMENT, an SxQL statement, as SQL text, with any bound values after it."
+  (multiple-value-bind (sql binds) (sxql:yield statement)
+    (if binds
+        (format nil "~A; -- with ~{~S~^, ~}" sql binds)
+        (format nil "~A;" sql))))
+
+(defun print-statements (model class statements)
+  (format t "~&~(~A~) (table ~A):~%" model (mito.class:table-name class))
+  (dolist (statement statements)
+    (dolist (line (uiop:split-string (statement-sql statement) :separator '(#\Newline)))
+      (format t "  ~A~%" line))))
+
+(defun show-migrations (&rest models)
+  "Print the SQL that MIGRATE would run for MODELS, model names such as
+'ARTICLE, or for every model when there are none. Changes nothing.
+Return an alist of each model that has changes and its SQL statements."
+  (connect-database)
+  (let ((changes
+          (loop for model in (migration-models models)
+                for class = (models:model-class model)
+                for statements = (pending-statements class)
+                when statements
+                  do (print-statements model class statements)
+                  and collect (cons model (mapcar #'statement-sql statements)))))
+    (unless changes
+      (format t "~&No migrations to apply.~%"))
+    changes))
+
+(defun migrate (&rest models)
+  "Change the database's tables to match MODELS, model names such as
+'ARTICLE, or every model when there are none. A missing table is made. A
+column the model adds is added, and one it no longer has is dropped, with
+its data. Each table changes in its own transaction.
+
+Print each statement as it runs, and return the names of the models whose
+tables changed. Run SHOW-MIGRATIONS first to see the SQL without running it."
+  (connect-database)
+  (utils:ensure-session-table :table-name "shiso_session")
+  (let ((changed
+          (loop for model in (migration-models models)
+                for class = (models:model-class model)
+                for statements = (pending-statements class)
+                when statements
+                  do (print-statements model class statements)
+                     (dbi:with-transaction mito:*connection*
+                       (mapc #'mito:execute-sql statements))
+                  and collect model)))
+    (format t "~&~:[No migrations to apply.~;Migrated ~:*~D table~:P.~]~%"
+            (and changed (length changed)))
+    changed))

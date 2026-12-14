@@ -388,7 +388,7 @@ Evaluate and pick one. Commands to implement:
 ```
 shiso start              # start dev server
 shiso migrate            # run migrations
-shiso collectstatic      # collect static files
+shiso collect-static      # collect static files
 shiso createsuperuser    # create admin user
 shiso make-module NAME   # scaffold a new module
 shiso shell              # drop into REPL with app loaded
@@ -428,35 +428,18 @@ Lack/http-body already parses multipart form data. Shiso needs:
 
 ---
 
-## Phase 15: Email
+## Phase 15: Email — DONE
 
-### Goal
+`shiso:send-mail`, built on two new MIT libraries: almighty-email
+composes messages and almighty-smtp sends them. See
+`docs/how-to/send-email.org` and `docs/reference/mail.org`.
 
-Send emails from the application (password resets, notifications, etc.).
-
-### Design
-
-Use `cl-smtp` for SMTP delivery. Shiso wraps with configuration from settings:
-
-```lisp
-(shiso:configure
-  :email-host "smtp.example.com"
-  :email-port 587
-  :email-user "..."
-  :email-password "...")
-
-(shiso:send-mail
-  :to "user@example.com"
-  :subject "Welcome"
-  :body (render-email-template ...))
-```
-
-### Dependencies
-- `cl-smtp` (add to dependencies)
-
-### Files
-- `vendored/shiso/src/email.lisp` (new)
-- `vendored/shiso/org/src/email.org` (new)
+- Backends: `:queue`, `:smtp`, `:console`, `:file` and `:memory`,
+  chosen with `:email/backend`
+- The queue saves each message in its own SQLite file,
+  `db/email.db`, and a background thread sends it, with retries
+- Email a request sends goes only after its transaction commits
+- The `email-queue` command shows, retries and sends queued mail
 
 ---
 
@@ -564,7 +547,7 @@ The admin module is copied (not referenced) into the project — users own it.
 | **MED** | 12 | Testing utilities | lisp-unit2 |
 | **MED** | 13 | CLI commands | clingon or adopt (new dep) |
 | **MED** | 14 | File uploads | http-body (vendored) |
-| **LOW** | 15 | Email | cl-smtp (new dep) |
+| **DONE** | 15 | Email | almighty-email, almighty-smtp, cl-sqlite |
 | **LOW** | 16 | Caching | cl-redis (new dep, optional) |
 | **DONE** | 17 | Internationalization | fluent wrap |
 | **LOW** | 18 | Project scaffolding | Phase 9 (admin to vendor) |
@@ -584,12 +567,13 @@ Phases 15-18 are nice-to-haves that round out Django parity.
 - **Mito** — ORM with built-in migration support
 - **cl-ppcre** — regex for validators
 - **lisp-unit2** — testing
+- **almighty-email, almighty-smtp** — email (Phase 15)
+- **cl-sqlite** — the email queue (Phase 15)
 
 ### New Dependencies Needed
 | Library | Phase | Purpose |
 |---------|-------|---------|
 | clingon or adopt | 13 | CLI command framework |
-| cl-smtp | 15 | Email delivery |
 | cl-redis | 16 | Redis cache backend (optional) |
 | fluent, parcom, plurals, filepaths | 17 | Internationalization |
 

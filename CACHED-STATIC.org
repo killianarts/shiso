@@ -44,7 +44,7 @@ it with the real fix.
 
 - =shiso:static= — =src/utils.lisp:103=. Three lines: string-concatenates
   ~"/static/" + path~. No knowledge of the filesystem.
-- =shiso/static:collectstatic= — =src/static.lisp:76=. Copies each module's
+- =shiso/static:collect-static= — =src/static.lisp:76=. Copies each module's
   =static/= into =<project>/static/<module>/=.
 - =shiso/static:make-static-middleware= — =src/static.lisp:49=. Dev-time
   serving; searches the project =static/= first, then module roots, then falls
@@ -69,7 +69,7 @@ mapping. Therefore a hashed URL like =/static/home/bar.a3f19c.css= **must
 correspond to a real file on disk**, or it 404s.
 
 That rules out "rewrite the URL in Lisp and strip the hash in middleware" —
-that only works in dev. It means =collectstatic= has to write the hashed
+that only works in dev. It means =collect-static= has to write the hashed
 filenames itself. This is the same conclusion Django reached with
 =ManifestStaticFilesStorage=; borrow the design.
 
@@ -101,7 +101,7 @@ Name format: =<stem>.<hash>.<ext>= — e.g. =bar.css= → =bar.a3f19c2b.css=.
 Keep the real extension last so MIME sniffing and Caddy's content-type
 detection keep working.
 
-** =collectstatic= changes
+** =collect-static= changes
 
 Add =:hash t= (default nil, so current behaviour is preserved). When enabled:
 
@@ -125,7 +125,7 @@ Two open questions to decide, not guess:
 
 Load once, lazily, on first =cached-static= call; cache in a special variable.
 Provide a way to force a reload from the REPL (=shiso/static:reload-manifest=
-or similar) so a developer who runs =collectstatic= in a live image is not
+or similar) so a developer who runs =collect-static= in a live image is not
 stuck with a stale map.
 
 ** Dev middleware
@@ -154,12 +154,12 @@ edge behaviour after deploying, not just the origin.
 1. =(shiso:static "home/bar.css")= returns =/static/home/bar.css= — unchanged.
 2. With a manifest, =(shiso:cached-static "home/bar.css")= returns the hashed
    URL, and that URL is a real file on disk under the collected tree.
-3. Editing the source file and re-running =(collectstatic :hash t)= changes the
+3. Editing the source file and re-running =(collect-static :hash t)= changes the
    returned URL.
 4. Without a manifest, =cached-static= returns a =?v=<mtime>= URL that changes
    when the file is touched.
 5. An unknown path degrades to =static= with a warning; no error, no 500.
-6. =collectstatic= without =:hash= behaves exactly as before.
+6. =collect-static= without =:hash= behaves exactly as before.
 7. Dev middleware serves both =bar.css= and =bar.a3f19c2b.css=.
 
 Verify end to end by running the Gyokubundo app against the modified Shiso:
@@ -174,12 +174,12 @@ Shiso's docs follow Diátaxis under =vendored/shiso/docs/=:
 - =how-to/serve-static-files.org= — add a section on cache-busting: when to
   reach for =cached-static= over =static=, and the =:hash= flag.
 - =reference/utils.org= — document =cached-static= alongside =static=.
-- =how-to/deploy.org= — it already documents running =collectstatic= in the
+- =how-to/deploy.org= — it already documents running =collect-static= in the
   build; update the invocation and add the =Cache-Control= header guidance.
 
 * Notes from the field
 
-- Gyokubundo's =Makefile= reimplements =collectstatic= as a shell =tar= copy
+- Gyokubundo's =Makefile= reimplements =collect-static= as a shell =tar= copy
   ("Mirror shiso:collectstatic") so the build does not need to boot the binary.
   **Whatever you change here, that Makefile target has to keep producing an
   identical tree — including the manifest — or the app and the deployed assets

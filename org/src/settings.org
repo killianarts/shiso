@@ -129,6 +129,17 @@ keeping what was set there.
 | =:database/password=  | not set; secret                               | =SHISO_DATABASE_PASSWORD=       |
 | =:database/sqlite-pragmas= | =journal_mode=WAL=, =synchronous=NORMAL=, =busy_timeout=5000=, =temp_store=MEMORY= | =SHISO_DATABASE_SQLITE_PRAGMAS= |
 | =:static/manifest=    | =static/staticfiles.json=                     | =SHISO_STATIC_MANIFEST=         |
+| =:email/backend=      | production: =:queue=; test: =:memory=; otherwise =:console= | =SHISO_EMAIL_BACKEND= |
+| =:email/host=, =:email/user= | not set                                | =SHISO_EMAIL_HOST= ...          |
+| =:email/password=     | not set; secret                               | =SHISO_EMAIL_PASSWORD=          |
+| =:email/security=     | =:starttls=; or =:tls=, =:none=               | =SHISO_EMAIL_SECURITY=          |
+| =:email/port=         | 587, 465 or 25, by =:email/security=          | =SHISO_EMAIL_PORT=              |
+| =:email/default-from= | not set                                       | =SHISO_EMAIL_DEFAULT_FROM=      |
+| =:email/timeout=      | =20= seconds                                  | =SHISO_EMAIL_TIMEOUT=           |
+| =:email/queue-database= | =db/email.db=                               | =SHISO_EMAIL_QUEUE_DATABASE=    |
+| =:email/max-attempts= | =10=                                          | =SHISO_EMAIL_MAX_ATTEMPTS=      |
+| =:email/keep-sent-days= | =7=                                         | =SHISO_EMAIL_KEEP_SENT_DAYS=    |
+| =:email/verify-certificate=, =:email/ca-file=, =:email/allow-insecure-auth=, =:email/file-path= | See [[file:../../docs/reference/mail.org][reference: mail]] | =SHISO_EMAIL_...= |
 
 * The database
 

@@ -18,6 +18,8 @@
   (:import-from #:shiso/auth/session
                 #:ensure-tables
                 #:make-store
+                #:session-value
+                #:delete-session
                 #:current-user
                 #:authenticatedp
                 #:login-user
@@ -54,6 +56,8 @@
    ;; Session
    #:ensure-tables
    #:make-store
+   #:session-value
+   #:delete-session
    #:current-user
    #:authenticatedp
    #:login-user

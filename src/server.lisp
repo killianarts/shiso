@@ -6,7 +6,9 @@
                     (#:routing #:shiso/routing)
                     (#:i18n #:shiso/i18n)
                     (#:settei #:almighty-settei)
-                    (#:database #:shiso/database))
+                    (#:database #:shiso/database)
+                    (#:mail #:shiso/mail)
+                    (#:mail-queue #:shiso/mail-queue))
   (:export
    #:*server-connection*
    #:start
@@ -28,13 +30,18 @@ ATOMIC_REQUESTS, for unsafe methods only.")
   "Run unsafe-method requests in a transaction (*ATOMIC-REQUESTS*).
 DBI:WITH-TRANSACTION commits only when its body returns normally; any
 non-local exit rolls back. A transaction opened inside a controller becomes
-a savepoint. Innermost, inside CSRF, so rejected requests open none."
+a savepoint. Innermost, inside CSRF, so rejected requests open none.
+
+Email the request sends goes once the transaction commits, and not at all if
+it rolls back."
   (lambda (env)
     (if (and *atomic-requests*
              mito:*connection*
              (member (getf env :request-method) '(:post :put :patch :delete)))
-        (dbi:with-transaction mito:*connection*
-          (funcall app env))
+        (mail:call-with-mail-after-commit
+         (lambda ()
+           (dbi:with-transaction mito:*connection*
+             (funcall app env))))
         (funcall app env))))
 
 (defun render-error-page-in-request (env thunk)
@@ -152,6 +159,11 @@ errors open the Lisp debugger in SLY or SLIME, with a RETRY-REQUEST restart."
     (warn "shiso: :server/repl-debugger is on, but neither SLY nor SLIME is ~
 connected; unexpected errors show the debug page until one is."))
   (database:setup-database)
+  ;; Email waits in the queue if its thread can't start: the site serves.
+  (handler-case (mail-queue:start-mail-queue)
+    (error (condition)
+      (errors::write-log (format nil "~&[~a] EMAIL The queue's thread didn't start: ~a~%"
+                                 (errors::log-timestamp) condition))))
   (i18n:ensure-localisations)
   (ensure-woo-status-lines)
   (let ((wrapped (wrap-app (symbol-value app-symbol))))
@@ -169,4 +181,5 @@ connected; unexpected errors show the debug page until one is."))
 (defun stop ()
   (prog1
       (clack:stop *server-connection*)
-    (setf *server-connection* nil)))
+    (setf *server-connection* nil)
+    (mail-queue:stop-mail-queue)))

@@ -1,0 +1,368 @@
+#+TITLE: Reference: mail
+#+OPTIONS: toc:2 num:nil
+
+Packages: =shiso/mail= and =shiso/mail-queue= (re-exported from
+=shiso=). Builds email and sends it through a backend: a queue that
+sends over SMTP, an SMTP server at once, the console, files, or an
+outbox in memory.
+
+Shiso builds messages with almighty-email and sends them with
+almighty-smtp. A message is an =almighty-email:message=. Read its parts
+with that package's readers, such as =almighty-email:message-subject=.
+
+Recipe: [[file:../how-to/send-email.org][how to send email]].
+
+* =send-mail=  /function/
+
+#+begin_src lisp
+(shiso:send-mail &key from to cc bcc reply-to subject text html
+                      headers attachments fail-silently)
+  => sent, refused
+#+end_src
+
+Build a message with =make-email= and send it with =send-email=.
+=:fail-silently= is as for =send-email=, and also covers a message that
+can't be built.
+
+* =make-email=  /function/
+
+#+begin_src lisp
+(shiso:make-email &key from to cc bcc reply-to subject text html
+                       headers attachments)
+  => message
+#+end_src
+
+| Argument        | Value                                                          |
+|-----------------+----------------------------------------------------------------|
+| =:from=         | One address. Defaults to =:email/default-from=                 |
+| =:to=, =:cc=    | Addresses                                                      |
+| =:bcc=          | Addresses that get the message. No header names them           |
+| =:reply-to=     | Addresses                                                      |
+| =:subject=      | A string                                                       |
+| =:text=         | The plain-text body                                            |
+| =:html=         | The HTML body. With =:text=, mail programs choose one to show  |
+| =:headers=      | More headers, as a list of =(name . value)=                    |
+| =:attachments=  | Pathnames of files to attach                                   |
+
+An address is a string such as ="taro@example.jp"= or
+="Yamada Taro <taro@example.jp>"=. Where several are allowed, give a
+list, or one string with commas between them.
+
+Non-ASCII text, such as a Japanese subject or display name, is encoded
+for you.
+
+Signals =mail-invalid= for an invalid address, a header value with a
+line break, a header Shiso writes itself, such as =Date=, or no From
+address at all.
+
+* =send-email=  /function/
+
+#+begin_src lisp
+(shiso:send-email messages &key fail-silently) => sent, refused
+#+end_src
+
+Send =messages=, one message or a list, through =current-mail-backend=.
+Over SMTP, the messages share one connection.
+
+Returns the number of messages sent, or queued. The second value lists
+the recipients the server refused, each as =(address . reason)=. A
+message with some recipients refused goes to the others, and Shiso
+logs the refused addresses. Only the =:smtp= backend can refuse
+recipients here; with the others, the second value is empty.
+
+Signals =mail-error= when sending fails. With =:fail-silently t=, logs
+the error and returns 0 instead.
+
+In a request that runs in a transaction (=*atomic-requests*=),
+=send-email= checks the messages at once, and signals =mail-invalid=
+for a bad one. It sends them, through any backend, once the
+transaction commits. If the transaction rolls back, they aren't sent.
+A delivery error after the commit is logged, not signalled, because
+the request's changes are already saved.
+
+* =add-attachment=  /function/
+
+#+begin_src lisp
+(shiso:add-attachment message data &key filename content-type)
+  => attachment
+#+end_src
+
+Attach =data= to =message=. =data= is one of:
+
+- an octet vector
+- a string, sent as UTF-8; a =text/= type gets =charset=utf-8=
+- a pathname, whose file is read now
+
+=:filename= defaults to a pathname's name. =:content-type= defaults to
+a guess from the file name.
+
+* =add-inline=  /function/
+
+#+begin_src lisp
+(shiso:add-inline message data &key filename content-type) => content-id
+#+end_src
+
+Add =data=, such as an image, for the message's HTML to show. Returns
+its Content-ID: write =<img src="cid:CONTENT-ID">= in the HTML.
+
+A message with inline parts and no HTML signals =mail-invalid= when
+it's sent.
+
+* Backends
+
+=:email/backend= chooses the backend:
+
+| Value       | Class                  | What it does                                               |
+|-------------+------------------------+------------------------------------------------------------|
+| =:queue=    | =queued-mail-backend=  | Saves each message in =:email/queue-database=, for the queue's thread to send |
+| =:smtp=     | =smtp-mail-backend=    | Sends to =:email/host= at once, one connection for each =send-email= |
+| =:console=  | =console-mail-backend= | Prints each message to =*standard-output*=, marked "not sent" |
+| =:file=     | =file-mail-backend=    | Writes each message to an =.eml= file in =:email/file-path= |
+| =:memory=   | =memory-mail-backend=  | Keeps each message in the outbox                           |
+
+The default is =:queue= in production, =:memory= in the test
+environment, and =:console= otherwise. Tests run from the REPL run in
+development, so bind =:email/backend= with =shiso:with-settings= in
+them.
+
+Every backend writes each message as the SMTP backend would. A message
+that would fail in production fails in development and tests too.
+
+Shiso writes headers in ASCII. When an address has a non-ASCII local
+part, such as =山田@example.jp=, Shiso writes UTF-8 headers and asks the
+server for SMTPUTF8. When the server doesn't offer SMTPUTF8, Shiso
+signals =mail-not-sent= without sending the message.
+
+** =*mail-backend*=  /variable/
+
+A backend to use in place of the one =:email/backend= names. =NIL= by
+default. Bind it to a backend of your own:
+
+#+begin_src lisp
+(let ((shiso:*mail-backend* (make-instance 'my-api-backend)))
+  (shiso:send-mail :to "taro@example.jp" :text "Hello."))
+#+end_src
+
+** =register-mail-backend=  /function/
+
+#+begin_src lisp
+(shiso:register-mail-backend name class-name) => name
+#+end_src
+
+Make =name=, a keyword, a value of =:email/backend= that means a
+backend of =class-name=.
+
+** =current-mail-backend=  /function/
+
+#+begin_src lisp
+(shiso:current-mail-backend) => backend
+#+end_src
+
+=*mail-backend*= if set. Otherwise, a backend of the kind
+=:email/backend= names.
+
+** =mail-backend=  /class/
+
+The superclass of every backend. To send email another way, such as
+through a provider's HTTP API, subclass it and define a
+=send-messages= method.
+
+** =send-messages=  /generic function/
+
+#+begin_src lisp
+(shiso:send-messages backend messages) => sent, refused
+#+end_src
+
+Send =messages=, a list, through =backend=. Return the number sent,
+and the refused recipients as a list of =(address . reason)=. Signal
+=mail-error= when sending fails.
+
+** =console-mail-backend= and =file-mail-backend=  /classes/
+
+=(make-instance 'shiso:console-mail-backend :stream stream)= prints to
+=stream=. =(make-instance 'shiso:file-mail-backend :directory dir)=
+writes to =dir=. Without them, they use =*standard-output*= and
+=:email/file-path=.
+
+* The outbox
+
+** =outbox=  /function/
+
+#+begin_src lisp
+(shiso:outbox) => messages
+#+end_src
+
+The messages the =:memory= backend has sent, oldest first.
+
+** =clear-outbox=  /function/
+
+#+begin_src lisp
+(shiso:clear-outbox) => nil
+#+end_src
+
+Empty the outbox. Call it at the start of each test that reads it.
+
+* The queue
+
+With =:email/backend :queue=, each message is saved in an SQLite
+database that holds only email, =:email/queue-database=. It can't be
+the application's SQLite database. Shiso makes the file when the first
+message is queued; until then, the queue's functions find it empty.
+Shiso connects
+to it with cl-sqlite, apart from the application's database. Its
+statements aren't counted in a request's =Server-Timing= or access
+log.
+
+A thread sends the messages that are due, over one SMTP connection
+for each batch. =shiso:start= starts it, and =shiso:stop= stops it.
+Saving a message wakes it. Otherwise it wakes when the next retry is
+due, and at least once a minute.
+
+Each message is in one of four states:
+
+| State      | Meaning                                                    |
+|------------+------------------------------------------------------------|
+| =pending=  | Waiting to be sent, now or after a failed try              |
+| =sending=  | Claimed by a sender                                        |
+| =sent=     | Sent. Removed after =:email/keep-sent-days=                |
+| =failed=   | Given up on. Kept until you retry it or delete it          |
+
+How a try ends:
+
+- *Sent.* Recipients the server refused with a 4xx reply get the
+  message again later, in a row of their own. Recipients refused with
+  a 5xx reply are logged.
+- *Tried again later.* A 4xx reply, or a connection, TLS or timeout
+  error. So is a missing =:email/host= or a refused login, so that
+  fixing the setting sends the message. The wait is one minute,
+  doubling after each try, at most six hours.
+- *Failed.* A 5xx reply, a message too large for the server, or a
+  server without SMTPUTF8 for an address that needs it. Also any
+  message after =:email/max-attempts= tries.
+
+Each message is sent at least once. A message that was sending when
+the program stopped is sent again when the queue starts, so it may
+arrive twice.
+
+** =send-queued-mail=  /function/
+
+#+begin_src lisp
+(shiso:send-queued-mail &key now limit stop-p) => sent
+#+end_src
+
+Send up to =limit= (100) messages that are due, over one connection.
+Returns how many were sent. =now= is the time in seconds since 1970;
+it defaults to the present. =stop-p=, a function of no arguments, is
+called before each message; when it returns true, the rest wait
+untried. The queue's thread calls this.
+
+** =mail-queue-counts=  /function/
+
+#+begin_src lisp
+(shiso:mail-queue-counts) => (:pending n :sending n :sent n :failed n)
+#+end_src
+
+** =failed-mail=  /function/
+
+#+begin_src lisp
+(shiso:failed-mail) => list
+#+end_src
+
+The messages the queue gave up on, newest first. Each is a plist of
+=:id=, =:created-at= (a universal time), =:recipients=, =:attempts=
+and =:error=.
+
+** =retry-failed-mail=  /function/
+
+#+begin_src lisp
+(shiso:retry-failed-mail &optional ids) => count
+#+end_src
+
+Queue again the failed messages with =ids=, or all of them, each with
+=:email/max-attempts= more tries.
+
+** =start-mail-queue=, =stop-mail-queue=, =mail-queue-running-p=  /functions/
+
+#+begin_src lisp
+(shiso:start-mail-queue) => running-p
+(shiso:stop-mail-queue &key (wait 30)) => nil
+(shiso:mail-queue-running-p) => boolean
+#+end_src
+
+=start-mail-queue= starts the thread when =:email/backend= is
+=:queue=, unless it's running. If an earlier thread is still stopping,
+it waits for that thread first. Then it queues again any message left
+=sending=, and starts a new thread.
+
+=stop-mail-queue= asks the thread to stop after the message it is
+sending, and waits up to =wait= seconds for it. The other messages
+wait in the queue, untried.
+
+If the thread can't start, =shiso:start= logs why and serves the site
+anyway. Email then waits in the queue.
+
+The thread reads the program's settings, not those
+=shiso:with-settings= binds in another thread.
+
+** The =email-queue= command
+
+#+begin_src sh
+./myapp email-queue                 # counts, and each failed message
+./myapp email-queue --retry-failed  # queue the failed ones again
+./myapp email-queue --send          # send what is due now
+#+end_src
+
+* Conditions
+
+| Condition       | Superclass   | Signalled when                                                 |
+|-----------------+--------------+----------------------------------------------------------------|
+| =mail-error=    | =error=      | Email failed                                                   |
+| =mail-invalid=  | =mail-error= | The message can't be built or written                          |
+| =mail-not-sent= | =mail-error= | Delivery failed: refused, unreachable, timed out, or not configured |
+
+=(shiso:mail-error-cause condition)= returns the reason: a condition
+from almighty-email or almighty-smtp, or a string.
+
+* Settings
+
+| Setting                       | Default                                      | Meaning                                         |
+|-------------------------------+----------------------------------------------+-------------------------------------------------|
+| =:email/backend=              | production: =:queue=; test: =:memory=; otherwise =:console= | Where email goes                 |
+| =:email/host=                 | not set                                      | The SMTP server                                 |
+| =:email/security=             | =:starttls=; or =:tls=, =:none=              | How the connection is encrypted                 |
+| =:email/port=                 | 587, 465 or 25, by =:email/security=         | The SMTP server's port                          |
+| =:email/user=                 | not set                                      | The user to log in as. Without one, no login    |
+| =:email/password=             | not set; secret                              | The password to log in with                     |
+| =:email/default-from=         | not set                                      | The From address when a message names none      |
+| =:email/timeout=              | =20=                                         | Seconds to wait to connect, and for each reply. A send waits for several |
+| =:email/verify-certificate=   | true                                         | Whether to check the server's TLS certificate   |
+| =:email/ca-file=              | not set: the system's certificates           | A PEM file of certificates to trust instead     |
+| =:email/allow-insecure-auth=  | false                                        | Whether to log in without TLS                   |
+| =:email/file-path=            | =tmp/email/=                                 | The directory for the =:file= backend           |
+| =:email/queue-database=       | =db/email.db=                                | The queue's SQLite database                     |
+| =:email/max-attempts=         | =10=                                         | Tries before the queue gives up on a message    |
+| =:email/keep-sent-days=       | =7=                                          | Days to keep sent messages in the queue         |
+
+Each is read from =SHISO_EMAIL_<NAME>=, such as =SHISO_EMAIL_HOST=.
+
+A missing =:email/host= or =:email/default-from= doesn't stop the
+server starting. Sending email then signals an error that names the
+setting.
+
+* Limits
+
+- With =:smtp=, sending blocks the request until the server replies.
+  =:email/timeout= limits each wait, and a send waits several times.
+- A queued message may be sent twice, after the program stops while
+  sending it.
+- A program that stops between a request's commit and queueing its
+  email loses that email.
+- Give each running server its own queue database. A server that
+  starts queues again the messages another is sending, which may then
+  arrive twice. For the same reason, don't run =email-queue --send=
+  while the server is starting.
+- Email sent inside a controller's own transaction is sent even if that
+  transaction rolls back. Only the whole request's rollback stops it.
+- There is no email to administrators about errors.
+- Logging in with OAuth 2.0 (XOAUTH2) isn't available through the
+  settings. Use almighty-smtp directly for it.

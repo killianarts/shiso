@@ -67,7 +67,7 @@
                 #:with-timing)
 
   (:import-from #:shiso/static
-                #:collectstatic
+                #:collect-static
                 #:cached-static)
 
   (:import-from #:shiso/management
@@ -94,6 +94,8 @@
                 #:authenticatedp
                 #:login-user
                 #:logout-user
+                #:session-value
+                #:delete-session
                 #:authenticate
                 #:check-guard
                 #:require-login
@@ -129,6 +131,39 @@
                 #:*sitemap-registry*
                 #:sitemap-error
                 #:*urls-per-file*)
+
+  ;; Email
+  (:import-from #:shiso/mail
+                #:make-email
+                #:send-email
+                #:send-mail
+                #:add-attachment
+                #:add-inline
+                #:mail-backend
+                #:smtp-mail-backend
+                #:console-mail-backend
+                #:file-mail-backend
+                #:memory-mail-backend
+                #:send-messages
+                #:*mail-backend*
+                #:current-mail-backend
+                #:outbox
+                #:clear-outbox
+                #:mail-error
+                #:mail-error-cause
+                #:mail-invalid
+                #:mail-not-sent
+                #:register-mail-backend)
+
+  (:import-from #:shiso/mail-queue
+                #:send-queued-mail
+                #:mail-queue-counts
+                #:failed-mail
+                #:retry-failed-mail
+                #:start-mail-queue
+                #:stop-mail-queue
+                #:mail-queue-running-p
+                #:queued-mail-backend)
 
   ;; Settings. The machinery is almighty-settei's; the API is Shiso's.
   (:import-from #:almighty-settei
@@ -183,7 +218,9 @@
 
   (:import-from #:shiso/database
                 #:setup-database
-                #:connect-database)
+                #:connect-database
+                #:migrate
+                #:show-migrations)
 
   (:import-from #:shiso/utils
                 #:http-response
@@ -365,6 +402,8 @@
    #:unknown-setting-warning
    #:setup-database
    #:connect-database
+   #:migrate
+   #:show-migrations
    #:site-origin
 
    #:*request*
@@ -412,13 +451,43 @@
    #:sitemap-error
    #:*urls-per-file*
 
+   ;; Email
+   #:make-email
+   #:send-email
+   #:send-mail
+   #:add-attachment
+   #:add-inline
+   #:mail-backend
+   #:smtp-mail-backend
+   #:console-mail-backend
+   #:file-mail-backend
+   #:memory-mail-backend
+   #:send-messages
+   #:*mail-backend*
+   #:current-mail-backend
+   #:outbox
+   #:clear-outbox
+   #:mail-error
+   #:mail-error-cause
+   #:mail-invalid
+   #:mail-not-sent
+   #:register-mail-backend
+   #:send-queued-mail
+   #:mail-queue-counts
+   #:failed-mail
+   #:retry-failed-mail
+   #:start-mail-queue
+   #:stop-mail-queue
+   #:mail-queue-running-p
+   #:queued-mail-backend
+
    #:http-response
    #:url
    #:current-path
    #:static
    #:cached-static
    #:absolute-url
-   #:collectstatic
+   #:collect-static
 
    ;; Management commands (app-binary CLI)
    #:run-cli
@@ -473,6 +542,8 @@
    #:authenticatedp
    #:login-user
    #:logout-user
+   #:session-value
+   #:delete-session
    #:authenticate
    #:check-guard
    #:require-login

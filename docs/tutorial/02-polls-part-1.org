@@ -327,8 +327,9 @@ What this does:
 - =(dolist (name (shiso/models:all-models)) …)= walks every
   registered Shiso model and ensures its table exists. After you
   =define-model= a new thing, restarting the server creates its
-  table automatically. For production schema changes, use
-  =mito:migrate-table=.
+  table automatically. It doesn't change a table that exists: after
+  you change a model, run =./mysite migrate=, or =(shiso:migrate)= in
+  the REPL.
 
 * Step 7 — A minimal index page
 

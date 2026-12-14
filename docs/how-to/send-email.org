@@ -1,0 +1,276 @@
+#+TITLE: How to send email
+#+OPTIONS: toc:2 num:nil
+
+Your site can send email, such as a welcome message or a receipt, with
+=shiso:send-mail=. In production Shiso saves each message in a queue,
+and a background thread sends it to your SMTP server. In development
+Shiso prints it instead, so you see each message without sending it.
+
+Signatures: [[file:../reference/mail.org][reference: mail]].
+
+* Send a message
+
+Call =shiso:send-mail= with the recipients, a subject and the text:
+
+#+begin_src lisp
+(shiso:send-mail :to "taro@example.jp"
+                 :subject "Welcome"
+                 :text "Thank you for signing up.")
+#+end_src
+
+It returns 1 when the message is sent, or saved in the queue.
+
+An address is a string. It can carry a display name, as in
+="Yamada Taro <taro@example.jp>"=. Give several addresses as a list,
+or as one string with commas between them.
+
+Use =:cc= and =:bcc= for copies. No header names the =:bcc= addresses,
+so the other recipients don't see them.
+
+* Set the From address
+
+Set a default From address once, in your settings file:
+
+#+begin_src lisp
+(shiso:configure
+  (:email :default-from "Example <noreply@example.com>"))
+#+end_src
+
+To send one message from another address, give =:from=:
+
+#+begin_src lisp
+(shiso:send-mail :from "Support <support@example.com>"
+                 :to "taro@example.jp"
+                 :subject "Your question"
+                 :text "We have answered your question.")
+#+end_src
+
+* Send HTML
+
+Give =:html= with =:text=. Mail programs that can't show HTML show the
+text:
+
+#+begin_src lisp
+(shiso:send-mail :to "taro@example.jp"
+                 :subject "Your receipt"
+                 :text "Total: 1,200 yen"
+                 :html "<p>Total: <strong>1,200 yen</strong></p>")
+#+end_src
+
+* Attach files
+
+To attach files from disk, give their pathnames:
+
+#+begin_src lisp
+(shiso:send-mail :to "taro@example.jp"
+                 :subject "Your invoice"
+                 :text "Your invoice is attached."
+                 :attachments (list #p"/srv/invoices/1042.pdf"))
+#+end_src
+
+To attach data you made in Lisp, build the message first with
+=shiso:make-email=. Then add the data, and send the message with
+=shiso:send-email=:
+
+#+begin_src lisp
+(let ((message (shiso:make-email :to "taro@example.jp"
+                                 :subject "Your orders"
+                                 :text "Your orders are attached.")))
+  (shiso:add-attachment message (orders-csv) :filename "orders.csv")
+  (shiso:send-email message))
+#+end_src
+
+Shiso guesses each attachment's type from its file name. Give
+=:content-type= to choose it yourself.
+
+* Show an image in the HTML
+
+=shiso:add-inline= adds an image and returns its Content-ID. Write the
+ID in the HTML, after =cid:=:
+
+#+begin_src lisp
+(let* ((message (shiso:make-email :to "taro@example.jp"
+                                  :subject "Welcome"
+                                  :text "Welcome to Example."))
+       (logo (shiso:add-inline message #p"static/logo.png")))
+  (setf (almighty-email:message-html message)
+        (format nil "<img src=\"cid:~a\" alt=\"Example\"><p>Welcome.</p>" logo))
+  (shiso:send-email message))
+#+end_src
+
+* Send many messages at once
+
+Pass a list of messages to =shiso:send-email=. Over SMTP they share
+one connection, which is faster than one connection each:
+
+#+begin_src lisp
+(shiso:send-email
+ (mapcar (lambda (user)
+           (shiso:make-email :to (shiso:user-email user)
+                             :subject "We have moved"
+                             :text "Our new address is on the site."))
+         subscribers))
+#+end_src
+
+It returns the number of messages sent, or saved in the queue.
+
+* Send through your SMTP server
+
+Your email provider gives you a host, a user name and a password. Set
+the host and the user in your settings file:
+
+#+begin_src lisp
+(shiso:configure
+  (:email :host "smtp.example.com"
+          :user "noreply@example.com"
+          :default-from "Example <noreply@example.com>"))
+#+end_src
+
+The password is secret, so it goes in the server's environment:
+
+#+begin_src sh
+SHISO_EMAIL_PASSWORD=your-password
+#+end_src
+
+Shiso connects on port 587 and starts TLS before it logs in. For a
+server that uses TLS from the start, usually on port 465, set
+=:security :tls=.
+
+Shiso checks the server's certificate, and that it names the host. A
+server that fails the check isn't sent the password or the message.
+
+* Queue email in production
+
+In production, =:email/backend= is =:queue=. =shiso:send-mail= saves
+the message in a database and returns at once. A background thread,
+which =shiso:start= starts, sends it over SMTP.
+
+The queue's database is an SQLite file that holds only email:
+=db/email.db=, in the directory the server runs in. Shiso makes it
+when the first message is queued. To keep it elsewhere, set
+=:email/queue-database=. Keep the file between deployments, so that a
+restart sends the messages still waiting.
+
+When sending fails for a reason that may pass, Shiso tries again
+later. Examples include a server that can't be reached, or a reply
+such as =451 try again later=. The wait doubles after each try, from
+one minute up to six hours. After =:email/max-attempts= tries, 10 by
+default, Shiso gives up and logs the message.
+
+When the server refuses a message for good, with a reply such as
+=550 no such user=, Shiso gives up at once.
+
+To send at once instead, while the request waits, set
+=:backend :smtp=.
+
+** Check the queue
+
+Run the =email-queue= command of your application's program. It
+shows how many messages are waiting, sent and failed, and why each
+failed one failed:
+
+#+begin_src sh
+./mysite email-queue
+#+end_src
+
+After you fix the problem, such as a wrong password, queue the failed
+messages again:
+
+#+begin_src sh
+./mysite email-queue --retry-failed
+#+end_src
+
+From the REPL, use =shiso:mail-queue-counts=, =shiso:failed-mail= and
+=shiso:retry-failed-mail=.
+
+** Email and the request's changes
+
+In a POST, PUT, PATCH or DELETE request, Shiso saves the request's
+database changes in one transaction. Email the request sends waits for
+that transaction. If the request fails and its changes are undone, its
+email isn't sent either.
+
+This holds for the whole request only. A transaction you open inside
+a controller, with =dbi:with-transaction=, can roll back while the
+request goes on. Email sent inside it is still sent.
+
+Shiso still checks each message when you call =send-mail=. An invalid
+address signals =shiso:mail-invalid= in the request, at once.
+
+* Read email in development
+
+In development, =:email/backend= is =:console=. Each message prints in
+the REPL, marked "not sent".
+
+To keep the messages, use the =:file= backend. Each message becomes an
+=.eml= file, which mail programs can open:
+
+#+begin_src lisp
+(shiso:configure
+  (:email :backend (shiso:per-environment :development :file)))
+#+end_src
+
+The files go in =tmp/email/=, or in the directory =:email/file-path=
+names.
+
+* Test code that sends email
+
+Use the =:memory= backend in your tests. It puts messages in an
+outbox instead of sending them. Read the outbox with =shiso:outbox=,
+and empty it with =shiso:clear-outbox=:
+
+#+begin_src lisp
+(define-test signing-up-sends-a-welcome ()
+  (shiso:with-settings (:email/backend :memory)
+    (shiso:clear-outbox)
+    (sign-up "taro@example.jp")
+    (let ((message (first (shiso:outbox))))
+      (assert-equal "Welcome" (almighty-email:message-subject message)))))
+#+end_src
+
+=shiso:with-settings= sets the backend for the test's body. Tests that
+you run from the REPL run in development, where the backend is
+otherwise =:console=. With =SHISO_ENV=test=, =:memory= is the default.
+
+Every backend writes each message as the SMTP backend would. A message
+that can't be sent signals the same error in a test as in production.
+
+* Handle failures
+
+A message Shiso can't build signals =shiso:mail-invalid=. Examples
+include an invalid address, or a line break in the subject.
+
+A message the server refuses, or can't receive, signals
+=shiso:mail-not-sent=. =shiso:mail-error-cause= returns the reason.
+
+When an email matters less than the request, give =:fail-silently t=.
+Shiso then logs the error and returns 0:
+
+#+begin_src lisp
+(shiso:send-mail :to address
+                 :subject "Thank you"
+                 :text "We received your message."
+                 :fail-silently t)
+#+end_src
+
+With the queue, a failed delivery happens after the request has
+finished, so nothing can signal it to your code. Shiso logs it, and
+=email-queue= lists it.
+
+When the server refuses some recipients and accepts others, the
+message goes to the others, and Shiso logs the refused addresses.
+With =:backend :smtp=, =shiso:send-email= also returns them as its
+second value.
+
+* Know the limits
+
+- A message can be sent twice. If the program stops while a message is
+  being sent, Shiso sends it again when the queue next starts.
+- If the program stops after a request's changes are saved, and before
+  its email is queued, that email is lost. Shiso queues it right after
+  the changes are saved, so the gap is short.
+- With =:backend :smtp=, sending waits for the SMTP server.
+  =:email/timeout= limits each step, such as connecting or one reply.
+  A send takes several steps, so a slow server can delay the response
+  several times that long.
+- Shiso doesn't email you about errors.
