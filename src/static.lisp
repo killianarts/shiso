@@ -1,5 +1,6 @@
 (defpackage #:shiso/static
   (:use #:cl)
+  (:local-nicknames (#:internal #:shiso/internal))
   (:import-from #:lack/app/file
                 #:lack-app-file
                 #:should-handle
@@ -100,7 +101,9 @@ the server runs in."
        (lambda (k v)
          (unless first (write-char #\, out))
          (setf first nil)
-         (format out "~S:~S" k v))
+         (internal:write-json-string k out)
+         (write-char #\: out)
+         (internal:write-json-string v out))
        table))
     (write-char #\} out)))
 

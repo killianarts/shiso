@@ -1,6 +1,7 @@
 (defpackage #:shiso/t/i18n
   (:use #:cl #:lisp-unit2)
-  (:local-nicknames (#:i18n #:shiso/i18n)))
+  (:local-nicknames (#:i18n #:shiso/i18n)
+                    (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/i18n)
 
@@ -13,23 +14,11 @@
 
 (defun write-ftl (root locale filename contents)
   (let ((dir (merge-pathnames (format nil "~A/" locale) root)))
-    (ensure-directories-exist dir)
-    (with-open-file (out (merge-pathnames filename dir)
-                         :direction :output
-                         :if-exists :supersede
-                         :if-does-not-exist :create)
-      (write-string contents out))))
+    (th:write-text-file (merge-pathnames filename dir) contents)))
 
 (defmacro with-temp-locale-root ((root-var) &body body)
-  `(let ((,root-var (merge-pathnames
-                     (format nil "shiso-i18n-~A/" (random 1000000000))
-                     (uiop:temporary-directory))))
-     (unwind-protect
-          (progn
-            (ensure-directories-exist ,root-var)
-            ,@body)
-       (when (uiop:directory-exists-p ,root-var)
-         (uiop:delete-directory-tree ,root-var :validate t)))))
+  `(th:with-temp-dir (,root-var :prefix "shiso-i18n")
+     ,@body))
 
 ;;; ----------------------------------------------------------------------
 ;;; Locale helpers
@@ -123,6 +112,15 @@ items = { $count ->
                  "ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7")))
     (assert-eq :ja-jp (car (first parsed)))
     (assert-eq :en-us (car (third parsed)))))
+
+(define-test parse-accept-language-handles-malformed-qvalues-safely ()
+  (let* ((token "DEFINITELY-UNINTERNED-QVALUE-TOKEN")
+         (parsed (i18n:parse-accept-language
+                  (format nil "en;q=~A, ja-JP;q=0.5, fr;q=(+ 1 2), de;q=2.5" token))))
+    (assert-eq :ja-jp (car (first parsed)))
+    (assert-eql 0.5 (cdr (first parsed)))
+    (assert-false (find-symbol token :shiso/i18n)
+                  "Malformed q= must not intern symbols in SHISO/I18N")))
 
 (define-test best-locale-prefers-cookie-then-header ()
   (with-fresh-i18n

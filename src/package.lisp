@@ -240,7 +240,8 @@
                 #:html-fragment-response
                 #:ensure-session-table
                 #:canonicalize-path
-                #:canonicalize-redirect-url)
+                #:canonicalize-redirect-url
+                #:safe-next-url)
   ;; Forms — the headless core plus rendering. Field classes and the
   ;; field-* readers stay in shiso/forms (their names collide with the
   ;; model-metadata readers exported below).
@@ -493,12 +494,6 @@
    #:run-cli
    #:register-command
 
-   #:post-request-p
-   #:parse-body-params
-   #:redirect-response
-   #:canonicalize-path
-   #:canonicalize-redirect-url
-
    ;; Admin
    #:define-admin
 
@@ -600,6 +595,7 @@
    #:redirect-response
    #:canonicalize-path
    #:canonicalize-redirect-url
+   #:safe-next-url
    #:current-session-hash
    #:csrf-token-value
    #:text-response

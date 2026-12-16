@@ -1,6 +1,7 @@
 (defpackage #:shiso/settings
   (:use #:cl)
-  (:local-nicknames (#:settei #:almighty-settei))
+  (:local-nicknames (#:settei #:almighty-settei)
+                    (#:internal #:shiso/internal))
   ;; Shiso's own conditions, signalled in the place of the library's of the
   ;; same names, so that users and the debugger see Shiso's.
   (:shadow #:settings-invalid #:setting-invalid #:setting-unknown
@@ -52,10 +53,7 @@ environment or in the project's .env file."
 (defun site-origin-host (origin)
   "ORIGIN's host and port, without its scheme: \"almightylisp.com\" for
 \"https://almightylisp.com\"."
-  (let* ((start (let ((scheme (search "://" origin)))
-                  (if scheme (+ scheme 3) 0)))
-         (end (position #\/ origin :start start)))
-    (subseq origin start end)))
+  (internal:url-host origin))
 
 (settei:define-setting :shiso/site-origin settei:string-setting
   "The scheme and host of the public site, like https://example.com, for

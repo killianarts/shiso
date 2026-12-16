@@ -1,6 +1,7 @@
 (defpackage #:shiso/models/registry
   (:use #:cl)
-  (:local-nicknames (#:meta #:shiso/models/metadata))
+  (:local-nicknames (#:meta #:shiso/models/metadata)
+                    (#:internal #:shiso/internal))
   (:export
    ;; Registry
    #:*model-registry*
@@ -100,9 +101,7 @@ with that name is registered."
 (defun field-verbose-name (f)
   "Return the verbose name, or auto-derive one from the slot name."
   (or (meta:slot-metadata-verbose-name f)
-      (string-capitalize
-       (substitute #\Space #\-
-                   (string-downcase (symbol-name (meta:slot-metadata-name f)))))))
+      (internal:humanize-symbol (meta:slot-metadata-name f))))
 
 (defun field-help-text (f)
   (meta:slot-metadata-help-text f))

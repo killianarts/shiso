@@ -3,7 +3,8 @@
   (:local-nicknames (#:sitemaps #:shiso/sitemaps)
                     (#:errors #:shiso/errors)
                     (#:server #:shiso/server)
-                    (#:timing #:shiso/timing)))
+                    (#:timing #:shiso/timing)
+                    (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/sitemaps)
 
@@ -11,53 +12,23 @@
 
 (defun make-env (path &key (query nil) (host "localhost:5000"))
   "A Lack env for GET PATH?QUERY, as the browser at HOST sends it."
-  (let ((headers (make-hash-table :test 'equal)))
-    (setf (gethash "host" headers) host
-          (gethash "accept" headers) "application/xml")
-    (list :request-method :get
-          :request-uri (if query (format nil "~A?~A" path query) path)
-          :path-info path
-          :script-name ""
-          :query-string query
-          :server-name "localhost"
-          :server-port 5000
-          :server-protocol :http/1.1
-          :url-scheme "http"
-          :remote-addr "127.0.0.1"
-          :remote-port 12345
-          :headers headers
-          :content-type nil
-          :content-length nil
-          :raw-body (flex:make-in-memory-input-stream #()))))
+  (th:make-test-env path :query query :host host :accept "application/xml"))
 
-(defun status (response) (first response))
-(defun header (response name) (getf (second response) name))
-(defun body (response)
-  (let ((b (third response)))
-    (if (listp b) (format nil "~{~A~}" b) b)))
+(defun status (response) (th:response-status response))
+(defun header (response name) (th:response-header response name))
+(defun body (response) (th:response-body response))
 
 (defmacro with-sitemap-state (&body body)
   "Fresh sections, and a module registry holding only shiso-sitemaps and the
 modules BODY defines; the site at https://example.com."
-  (let ((saved-routes (gensym)) (saved-modules (gensym)))
-    `(let ((,saved-routes shiso:*routes*)
-           (,saved-modules (alexandria:copy-hash-table shiso:*module-registry*))
-           (shiso:*sitemap-registry* (make-hash-table :test 'equal))
-           (errors:*error-pages* (make-hash-table :test 'eql))
-           (errors:*debug* nil)
+  `(th:with-isolated-registries (:routes (:modules :keep (:shiso-sitemaps)) :sitemaps :error-pages)
+     (let ((errors:*debug* nil)
            (errors:*log-client-errors* nil)
            (errors:*prefer-static-5xx* nil)
-           (errors:*static-error-root* #p"/nonexistent/shiso-errors/"))
-       (clrhash shiso:*module-registry*)
-       (setf (gethash :shiso-sitemaps shiso:*module-registry*)
-             (gethash :shiso-sitemaps ,saved-modules))
-       (setf shiso:*routes* (make-instance 'shiso:routes :mapper (myway:make-mapper)))
-       (unwind-protect
-            (let ((*error-output* (make-broadcast-stream)))
-              (shiso:with-settings (:shiso/site-origin "https://example.com")
-                ,@body))
-         (setf shiso:*module-registry* ,saved-modules
-               shiso:*routes* ,saved-routes)))))
+           (errors:*static-error-root* #p"/nonexistent/shiso-errors/")
+           (*error-output* (make-broadcast-stream)))
+       (shiso:with-settings (:shiso/site-origin "https://example.com")
+         ,@body))))
 
 (defparameter +polls-module+
   '(shiso:define-module sitemap-polls
@@ -267,14 +238,8 @@ middleware."
 ;;; Sessions ----------------------------------------------------------------------
 
 (defmacro with-memory-db (&body body)
-  `(let ((saved mito:*connection*))
-     (unwind-protect
-          (progn
-            (setf mito:*connection* (dbi:connect :sqlite3 :database-name ":memory:"))
-            (let ((mito:*mito-logger-stream* nil))
-              ,@body))
-       (ignore-errors (dbi:disconnect mito:*connection*))
-       (setf mito:*connection* saved))))
+  `(th:with-memory-db ()
+     ,@body))
 
 (define-test a-sitemap-sets-no-cookie ()
   ;; A CDN won't keep a response that sets a cookie.

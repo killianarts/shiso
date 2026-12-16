@@ -1,19 +1,13 @@
 (defpackage #:shiso/t/models
-  (:use #:cl #:lisp-unit2))
+  (:use #:cl #:lisp-unit2)
+  (:local-nicknames (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/models)
 
-(defun fresh-registry ()
-  "Clear the model registry for a clean test."
-  (clrhash shiso/models:*model-registry*))
-
 (defmacro with-fresh-registry (&body body)
   "Execute BODY with an empty model registry, restoring it afterward."
-  (let ((saved (gensym "SAVED")))
-    `(let ((,saved (alexandria:copy-hash-table shiso/models:*model-registry*)))
-       (fresh-registry)
-       (unwind-protect (progn ,@body)
-         (setf shiso/models:*model-registry* ,saved)))))
+  `(th:with-isolated-registries (:models)
+     ,@body))
 
 (define-test define-model-expands-to-progn ()
   (let ((expansion (macroexpand-1
@@ -224,3 +218,19 @@
     (let ((field (shiso/models:model-field 'edit-test 'title)))
       (assert-true (shiso/models:field-editablep field)
                    "editablep should default to t"))))
+
+(define-test field-type-preserves-default-nil-and-nil-overrides ()
+  (with-fresh-registry
+    (let ((expanded (shiso/models:expand-field-type
+                     '(is-staff :field-type :boolean :default nil :widget nil))))
+      (assert-true (member :initform (cdr expanded))
+                   ":default nil must translate to :initform nil")
+      (assert-false (getf (cdr expanded) :initform))
+      (assert-false (getf (cdr expanded) :widget)
+                    "Explicit :widget nil must override field-type default"))
+    (eval '(shiso/models:define-model nil-default-test
+             ((flag :field-type :boolean :default nil))))
+    (let ((instance (make-instance 'nil-default-test)))
+      (assert-true (slot-boundp instance 'flag)
+                   ":default nil slot should be bound on make-instance")
+      (assert-false (slot-value instance 'flag)))))

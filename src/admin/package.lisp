@@ -18,7 +18,7 @@
                 #:all-registered-admins
                 #:define-admin)
   (:import-from #:shiso/admin/routes)
-  (:import-from #:shiso/admin/middleware
+  (:import-from #:shiso/utils
                 #:post-request-p
                 #:parse-body-params
                 #:redirect-response

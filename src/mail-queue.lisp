@@ -3,7 +3,7 @@
   (:local-nicknames (#:settei #:almighty-settei)
                     (#:smtp #:almighty-smtp)
                     (#:mail #:shiso/mail)
-                    (#:errors #:shiso/errors))
+                    (#:internal #:shiso/internal))
   (:export
    #:queued-mail-backend
    #:send-queued-mail
@@ -178,7 +178,8 @@ characters."
     (subseq text 0 (min 1000 (length text)))))
 
 (defun log-queue (control &rest arguments)
-  (errors::write-log (format nil "~&[~a] EMAIL ~?~%" (errors::log-timestamp) control arguments)))
+  (internal:write-log
+   (format nil "~&[~a] EMAIL ~?~%" (internal:format-utc-timestamp) control arguments)))
 
 ;;; Queueing
 

@@ -515,7 +515,7 @@ path starts with \"\". Mount it at a prefix of its own." module-name))
 of (PREFIX . MODULE-KEYWORD). SHISO:URL then builds the right path before any
 request reaches the module, as in a sitemap or an email. A module mounted
 twice gets its first prefix, the one dispatch tries first. A request through
-the other mount switches it."
+the other mount binds its prefix dynamically for that request."
   (let ((done '()))
     (loop for (prefix . module-keyword) in mounts
           for module = (gethash module-keyword modules:*module-registry*)
@@ -653,7 +653,6 @@ mounted module's routes."
               (let ((mod (modules:get-module mod-kw))
                     (saved-path-info path-info)
                     (saved-script-name (getf env :script-name)))
-                (setf (modules:module-prefix mod) prefix)
                 (when (plusp prefix-len)
                   (setf (getf env :script-name)
                         (concatenate 'string
@@ -664,7 +663,9 @@ mounted module's routes."
                             "/"
                             (subseq path-info prefix-len))))
                 (multiple-value-bind (response handledp)
-                    (lack/component:call mod env)
+                    (let ((modules:*request-module-prefixes*
+                            (acons mod-kw prefix modules:*request-module-prefixes*)))
+                      (lack/component:call mod env))
                   (cond
                     (handledp response)
                     (t

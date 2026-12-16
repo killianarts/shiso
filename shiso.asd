@@ -58,7 +58,9 @@
   :components ((:module "src"
                 :serial t
                 :components
-                (;; Settings first: everything after may define or read them.
+                (;; Internal helpers first: zero Shiso dependencies, used everywhere.
+                 (:file "internal")
+                 ;; Settings: everything after may define or read them.
                  (:file "settings")
                  (:file "modules")
                  (:file "static")
@@ -135,7 +137,6 @@
                  (:module "admin" :serial t
                   :components ((:file "registry")
                                (:file "components")
-                               (:file "middleware")
                                (:file "controllers")
                                (:file "routes")
                                (:file "package")))
@@ -151,7 +152,8 @@
   :components ((:module "t"
                 :serial t
                 :components
-                ((:file "routes")
+                ((:file "helpers")
+                 (:file "routes")
                  (:file "modules")
                  (:file "models")
                  (:file "i18n")
@@ -168,36 +170,21 @@
                  (:file "mail")
                  (:file "mail-queue"))))
   :perform (test-op (o s)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/routes)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/modules)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/models)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/i18n)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/sitemaps)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/validators)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/forms)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/admin)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/auth)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/static)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/settings)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/database)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/errors)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/timing)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/mail)
-                    (uiop:symbol-call :lisp-unit2 :run-tests
-                                      :package :shiso/t/mail-queue)))
+                    (dolist (pkg '(:shiso/t/routes
+                                   :shiso/t/modules
+                                   :shiso/t/models
+                                   :shiso/t/i18n
+                                   :shiso/t/sitemaps
+                                   :shiso/t/validators
+                                   :shiso/t/forms
+                                   :shiso/t/admin
+                                   :shiso/t/auth
+                                   :shiso/t/static
+                                   :shiso/t/settings
+                                   :shiso/t/database
+                                   :shiso/t/errors
+                                   :shiso/t/timing
+                                   :shiso/t/mail
+                                   :shiso/t/mail-queue))
+                      (uiop:symbol-call :lisp-unit2 :run-tests :package pkg))))
 

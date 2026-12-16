@@ -1,5 +1,29 @@
 (in-package #:shiso/i18n)
 
+(defun parse-qvalue (string)
+  "Parse an HTTP Accept-Language qvalue (0.0-1.0) without invoking the Lisp
+reader. Returns 0.0 for malformed or out-of-range values."
+  (let* ((s (string-trim '(#\Space #\Tab) string))
+         (len (length s)))
+    (when (zerop len)
+      (return-from parse-qvalue 0.0))
+    (let* ((dot (position #\. s))
+           (int-str (if dot (subseq s 0 dot) s))
+           (frac-str (if dot (subseq s (1+ dot)) "")))
+      (if (and (or (plusp (length int-str)) (plusp (length frac-str)))
+               (every (lambda (c) (char<= #\0 c #\9)) int-str)
+               (every (lambda (c) (char<= #\0 c #\9)) frac-str))
+          (let* ((whole (if (plusp (length int-str))
+                            (parse-integer int-str)
+                            0))
+                 (frac (if (plusp (length frac-str))
+                           (/ (float (parse-integer frac-str) 1.0)
+                              (expt 10.0 (length frac-str)))
+                           0.0))
+                 (val (+ whole frac)))
+            (if (<= 0.0 val 1.0) val 0.0))
+          0.0))))
+
 (defun parse-accept-language (header)
   "Parse an Accept-Language header into a list of (locale . q) sorted
 by q descending. HEADER may be NIL."
@@ -19,28 +43,14 @@ by q descending. HEADER may be NIL."
               (when (and (> (length rest) 2)
                          (char-equal (char rest 0) #\q)
                          (char= (char rest 1) #\=))
-                (setf q (or (ignore-errors
-                             (let (*read-eval*)
-                               (read-from-string (subseq rest 2))))
-                            0.0)))))
+                (setf q (parse-qvalue (subseq rest 2))))))
           (when (and (plusp (length tag)) (not (string= tag "*")))
             (push (cons (canonicalize-locale tag) q) result)))))
     (sort result #'> :key #'cdr)))
 
 (defun cookie-header-value (env name)
   "Return the raw cookie named NAME from a Clack ENV, or NIL."
-  (let* ((headers (getf env :headers))
-         ;; The branches have to be exclusive. Written as an `or' over a
-         ;; hash-table arm and a plist arm, a hash-table carrying no cookie
-         ;; key falls out of the first arm and into `getf' — on the
-         ;; hash-table — which is a type error rather than a miss. Clack
-         ;; always hands us a hash-table, so that was every request that
-         ;; sent no Cookie header, i.e. every visitor's first one.
-         (cookie (cond ((null headers) nil)
-                       ((hash-table-p headers)
-                        (or (gethash "cookie" headers)
-                            (gethash :cookie headers)))
-                       (t (getf headers :cookie)))))
+  (let ((cookie (internal:env-header env "cookie")))
     (when cookie
       (dolist (part (uiop:split-string cookie :separator ";"))
         (let* ((piece (string-trim '(#\Space #\Tab) part))
@@ -51,12 +61,7 @@ by q descending. HEADER may be NIL."
 
 (defun env-accept-language (env)
   "The Accept-Language header from ENV, or NIL."
-  (let ((headers (getf env :headers)))
-    (cond ((null headers) nil)
-          ((hash-table-p headers)
-           (or (gethash "accept-language" headers)
-               (gethash :accept-language headers)))
-          (t (getf headers :accept-language)))))
+  (internal:env-header env "accept-language"))
 
 (defun match-available (wanted available)
   "Match WANTED against AVAILABLE: exact, then same language."

@@ -5,6 +5,7 @@
                     (#:settei   #:almighty-settei)
                     (#:database #:shiso/database)
                     (#:static   #:shiso/static)
+                    (#:internal #:shiso/internal)
                     (#:mail-queue #:shiso/mail-queue))
   (:export
    #:register-command
@@ -187,9 +188,8 @@ it gave up on."
     (format t "~&Pending: ~d~%Sending: ~d~%Sent:    ~d~%Failed:  ~d~%" pending sending sent failed))
   (dolist (message (mail-queue:failed-mail))
     (destructuring-bind (&key id created-at recipients attempts error) message
-      (multiple-value-bind (second minute hour day month year) (decode-universal-time created-at 0)
-        (format t "~%~d  ~4,'0d-~2,'0d-~2,'0d ~2,'0d:~2,'0d:~2,'0dZ  to~{ ~a~^,~}  (~d tr~:@p)~%    ~a~%"
-                id year month day hour minute second recipients attempts error)))))
+      (format t "~%~d  ~a  to~{ ~a~^,~}  (~d tr~:@p)~%    ~a~%"
+              id (internal:format-utc-timestamp created-at) recipients attempts error))))
 
 ;; :needs-db nil: the queue has a database of its own.
 (register-command

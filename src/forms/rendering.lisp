@@ -4,6 +4,7 @@
                     (#:form #:shiso/forms/form)
                     (#:context #:shiso/forms/context)
                     (#:i18n #:shiso/i18n)
+                    (#:internal #:shiso/internal)
                     (#:ah #:almighty-html))
   (:export
    #:render-field
@@ -64,12 +65,6 @@ the raw string as :default."
 (defun field-name-str (field)
   (string-downcase (symbol-name (fields:field-name field))))
 
-(defun format-datetime-local (timestamp)
-  "Format a local-time:timestamp for HTML datetime-local input (no timezone offset)."
-  (local-time:format-timestring
-   nil timestamp
-   :format '(:year "-" (:month 2) "-" (:day 2) "T" (:hour 2) ":" (:min 2) ":" (:sec 2))))
-
 (defun display-value (widget value)
   "Coerce VALUE to the string an input's value= attribute should carry."
   (typecase value
@@ -79,7 +74,7 @@ the raw string as :default."
      (if (eq widget :date)
          (local-time:format-timestring
           nil value :format '(:year "-" (:month 2) "-" (:day 2)))
-         (format-datetime-local value)))
+         (internal:format-datetime-local value)))
     (t (princ-to-string value))))
 
 (defun widget-input-type (widget)

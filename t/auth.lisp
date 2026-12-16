@@ -4,7 +4,8 @@
                     (#:user #:shiso/auth/user)
                     (#:guards #:shiso/auth/guards)
                     (#:auth-forms #:shiso/auth/forms)
-                    (#:form #:shiso/forms/form)))
+                    (#:form #:shiso/forms/form)
+                    (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/auth)
 
@@ -141,14 +142,9 @@
 (defmacro with-stubbed-user-lookup (&body body)
   "Stub `user:find-user-by-email' to always return NIL for the duration
 of BODY. Lets us exercise signup-form's `clean' method without a DB."
-  (let ((saved (gensym "SAVED")))
-    `(let ((,saved (fdefinition 'user:find-user-by-email)))
-       (unwind-protect
-            (progn
-              (setf (fdefinition 'user:find-user-by-email)
-                    (lambda (email) (declare (ignore email)) nil))
-              ,@body)
-         (setf (fdefinition 'user:find-user-by-email) ,saved)))))
+  `(th:with-stubbed-functions
+       ((user:find-user-by-email (lambda (email) (declare (ignore email)) nil)))
+     ,@body))
 
 (define-test signup-form-rejects-mismatched-passwords ()
   (with-stubbed-user-lookup

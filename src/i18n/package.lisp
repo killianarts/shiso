@@ -2,6 +2,7 @@
   (:use #:cl)
   (:local-nicknames (#:modules #:shiso/modules)
                     (#:utils #:shiso/utils)
+                    (#:internal #:shiso/internal)
                     (#:routing #:shiso/routing)
                     (#:errors #:shiso/errors))
   (:export

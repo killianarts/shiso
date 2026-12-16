@@ -65,8 +65,6 @@
    #:make-model-metadata
    #:model-metadata-class
    #:model-metadata-fields
-   ;; Name normalization
-   #:normalize-name
    ;; Registry
    #:*model-registry*
    #:register-model

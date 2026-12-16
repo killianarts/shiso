@@ -10,7 +10,9 @@
    #:*module-registry*
    #:register-module
    #:get-module
-   #:registered-prefix))
+   #:registered-prefix
+   #:*request-module-prefixes*
+   #:effective-module-prefix))
 
 (in-package #:shiso/modules)
 
@@ -24,6 +26,11 @@
 (defvar *module-registry* (make-hash-table :test 'eq)
   "Global registry of defined modules, keyed by module name (keyword).")
 
+(defvar *request-module-prefixes* nil
+  "Alist of (module-keyword . prefix) bound dynamically per request by mount
+middleware so concurrent requests to a module mounted at multiple prefixes
+never race on its shared MODULE-PREFIX slot.")
+
 (defun register-module (name module)
   (setf (gethash name *module-registry*) module))
 
@@ -36,3 +43,11 @@
 DEFINE-MODULE gives a re-defined module the prefix of the one it replaces."
   (let ((module (gethash name *module-registry*)))
     (if module (module-prefix module) "")))
+
+(defun effective-module-prefix (name module)
+  "The mount prefix of MODULE (registered under NAME) for the current
+request: the dynamic mount override if active, otherwise (MODULE-PREFIX MODULE)."
+  (let ((override (assoc name *request-module-prefixes* :test #'eq)))
+    (if override
+        (cdr override)
+        (module-prefix module))))

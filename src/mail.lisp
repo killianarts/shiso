@@ -3,7 +3,7 @@
   (:local-nicknames (#:settei #:almighty-settei)
                     (#:email #:almighty-email)
                     (#:smtp #:almighty-smtp)
-                    (#:errors #:shiso/errors))
+                    (#:internal #:shiso/internal))
   (:export
    ;; Sending
    #:make-email
@@ -367,9 +367,9 @@ OUTBOX."))
 
 (defun log-refused (refused)
   (when refused
-    (errors::write-log
+    (internal:write-log
      (format nil "~&[~a] EMAIL The SMTP server refused ~d recipient~:p:~{ ~a~^,~}~%"
-             (errors::log-timestamp) (length refused) (mapcar #'car refused)))))
+             (internal:format-utc-timestamp) (length refused) (mapcar #'car refused)))))
 
 (defun call-with-mail-failures (fail-silently function)
   "Call FUNCTION. If FAIL-SILENTLY is true, a MAIL-ERROR is logged, and the
@@ -378,8 +378,8 @@ result is 0 messages sent. Otherwise the error goes on, without unwinding."
     (handler-bind ((mail-error
                      (lambda (condition)
                        (when fail-silently
-                         (errors::write-log (format nil "~&[~a] EMAIL ~a~%"
-                                                    (errors::log-timestamp) condition))
+                         (internal:write-log (format nil "~&[~a] EMAIL ~a~%"
+                                                     (internal:format-utc-timestamp) condition))
                          (return-from sending (values 0 '()))))))
       (funcall function))))
 
@@ -409,9 +409,9 @@ Shiso wraps each request that writes in this."
           (loop for (backend . messages) across deferred
                 do (handler-case (deliver backend messages)
                      (mail-error (condition)
-                       (errors::write-log
+                       (internal:write-log
                         (format nil "~&[~a] EMAIL after the request's changes were saved: ~a~%"
-                                (errors::log-timestamp) condition)))))))))
+                                (internal:format-utc-timestamp) condition)))))))))
 
 (defun send-email (messages &key fail-silently)
   "Send MESSAGES, one message from MAKE-EMAIL or a list of them, through the
@@ -443,6 +443,4 @@ message that can't be built."
   (call-with-mail-failures
    fail-silently
    (lambda ()
-     (send-email (apply #'make-email (loop for (key value) on arguments by #'cddr
-                                           unless (eq key :fail-silently)
-                                             append (list key value)))))))
+     (send-email (apply #'make-email (internal:plist-remove-key arguments :fail-silently))))))

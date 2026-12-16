@@ -1,6 +1,7 @@
 (defpackage #:shiso/models/field-types
   (:use #:cl)
-  (:local-nicknames (#:validators #:shiso/validators))
+  (:local-nicknames (#:validators #:shiso/validators)
+                    (#:internal #:shiso/internal))
   (:export
    #:*field-types*
    #:define-field-type
@@ -37,22 +38,23 @@ BODY returns a plist of slot-option defaults."
 
 (defun plist-remove-keys (plist keys)
   "Return a fresh plist with KEYS removed."
-  (loop for (k v) on plist by #'cddr
-        unless (member k keys)
-          append (list k v)))
+  (internal:plist-remove-keys plist keys))
 
 (defun merge-field-options (defaults user-plist consumed-keys)
   "Merge field-type DEFAULTS with USER-PLIST.
 - Remove :field-type and CONSUMED-KEYS from user plist
-- Translate :default to :initform
-- User options win over defaults
+- Translate :default to :initform (including explicit :default nil)
+- User options win over defaults (including explicit nil overrides)
 - :validators append (defaults first, then user)"
-  (let* ((skip-keys (list* :field-type :default consumed-keys))
+  (let* ((absent '#:absent)
+         (skip-keys (list* :field-type :default consumed-keys))
+         (default-val (getf user-plist :default absent))
+         (initform-val (getf user-plist :initform absent))
          ;; Clean user plist: remove consumed keys, translate :default
          (user (plist-remove-keys user-plist skip-keys))
-         (user (if (and (getf user-plist :default)
-                        (not (getf user-plist :initform)))
-                   (list* :initform (getf user-plist :default) user)
+         (user (if (and (not (eq default-val absent))
+                        (eq initform-val absent))
+                   (list* :initform default-val user)
                    user))
          ;; Prepend validators from defaults before user validators
          (user (let ((default-vals (getf defaults :validators))
@@ -63,7 +65,8 @@ BODY returns a plist of slot-option defaults."
                      user))))
     ;; Fill in remaining defaults where user didn't specify
     (loop for (key val) on defaults by #'cddr
-          unless (or (eq key :validators) (getf user key))
+          unless (or (eq key :validators)
+                     (not (eq (getf user key absent) absent)))
             do (setf user (list* key val user)))
     user))
 

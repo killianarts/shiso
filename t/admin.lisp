@@ -1,24 +1,12 @@
 (defpackage #:shiso/t/admin
-  (:use #:cl #:lisp-unit2))
+  (:use #:cl #:lisp-unit2)
+  (:local-nicknames (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/admin)
 
-(defun fresh-registries ()
-  (clrhash shiso/models:*model-registry*)
-  (clrhash shiso/admin:*admin-registry*))
-
 (defmacro with-fresh-registries (&body body)
-  (let ((saved-models (gensym "MODELS"))
-        (saved-admin (gensym "ADMIN"))
-        (saved-modules (gensym "MODULES")))
-    `(let ((,saved-models (alexandria:copy-hash-table shiso/models:*model-registry*))
-           (,saved-admin (alexandria:copy-hash-table shiso/admin:*admin-registry*))
-           (,saved-modules (alexandria:copy-hash-table shiso:*module-registry*)))
-       (fresh-registries)
-       (unwind-protect (progn ,@body)
-         (setf shiso/models:*model-registry* ,saved-models
-               shiso/admin:*admin-registry* ,saved-admin
-               shiso:*module-registry* ,saved-modules)))))
+  `(th:with-isolated-registries (:models :admin)
+     ,@body))
 
 (define-test register-admin-stores-config ()
   (with-fresh-registries
@@ -99,20 +87,7 @@
 
 (defun make-test-env (path &key (method :GET))
   "Create a minimal Lack environment for testing."
-  (list :request-method method
-        :request-uri path
-        :path-info path
-        :query-string ""
-        :server-name "localhost"
-        :server-port 5000
-        :server-protocol :http/1.1
-        :url-scheme "http"
-        :remote-addr "127.0.0.1"
-        :remote-port 12345
-        :content-type nil
-        :content-length nil
-        :headers (make-hash-table :test 'equal)
-        :input (make-string-input-stream "")))
+  (th:make-test-env path :method method))
 
 (defclass fake-staff-user () ())
 (defmethod shiso/auth/user:user-is-staff ((u fake-staff-user)) t)
@@ -122,25 +97,19 @@
   "Stub `shiso/auth/user:find-user-by-id' to return a fake staff user
 so module-level guards (which the admin module installs) treat the
 request as authenticated."
-  (let ((saved (gensym "SAVED")))
-    `(let ((,saved (fdefinition 'shiso/auth/user:find-user-by-id)))
-       (unwind-protect
-            (progn
-              (setf (fdefinition 'shiso/auth/user:find-user-by-id)
-                    (lambda (id)
-                      (declare (ignore id))
-                      (make-instance 'fake-staff-user)))
-              ,@body)
-         (setf (fdefinition 'shiso/auth/user:find-user-by-id) ,saved)))))
+  `(th:with-stubbed-functions
+       ((shiso/auth/user:find-user-by-id
+         (lambda (id)
+           (declare (ignore id))
+           (make-instance 'fake-staff-user))))
+     ,@body))
 
 (defun make-staff-env (path &key (method :GET))
   "Like `make-test-env' but with a session attached so the admin guard
 treats the request as authenticated. Pair with `with-fake-staff'."
-  (let ((env (make-test-env path :method method))
-        (session (make-hash-table :test 'equal)))
+  (let ((session (make-hash-table :test 'equal)))
     (setf (gethash :user-id session) 1)
-    (append env (list :lack.session session
-                      :lack.session.options (list :id "test-sid")))))
+    (th:make-test-env path :method method :session session)))
 
 (define-test admin-module-dispatches-dashboard ()
   (with-fresh-registries
@@ -181,3 +150,22 @@ treats the request as authenticated. Pair with `with-fake-staff'."
     (assert-true (search "/login"
                          (getf (second response) :location))
                  "Redirect should target /login")))
+
+(define-test admin-rejects-unregistered-or-unknown-models-with-404 ()
+  (with-fresh-registries
+    (eval '(shiso/models:define-model unadministered-secret
+             ((title :col-type (:varchar 200)))))
+    (with-fake-staff
+      (let ((module (shiso:get-module :shiso-admin))
+            (bogus "definitely-uninterned-admin-model-xyz"))
+        (assert-error 'shiso:not-found
+                      (lack/component:call module (make-staff-env (format nil "/~A" bogus))))
+        (assert-error 'shiso:not-found
+                      (lack/component:call module (make-staff-env (format nil "/~A/1/delete" bogus)
+                                                                  :method :POST)))
+        (assert-false (find-symbol (string-upcase bogus) :shiso/admin/controllers)
+                      "Unknown model URL segment must not be interned")
+        (assert-error 'shiso:not-found
+                      (lack/component:call module (make-staff-env "/unadministered-secret/1/delete"
+                                                                  :method :POST))
+                      "Models not registered in admin must not be deletable via admin")))))

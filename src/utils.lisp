@@ -27,7 +27,8 @@
    #:html-fragment-response
    #:ensure-session-table
    #:canonicalize-path
-   #:canonicalize-redirect-url))
+   #:canonicalize-redirect-url
+   #:safe-next-url))
 
 (in-package #:shiso/utils)
 
@@ -56,6 +57,16 @@ alist of (keyword . string)."
   "Normalize a redirect Location so it cannot re-add a trailing slash
    that the application trailing-slash middleware strips (redirect loop)."
   (routing:canonicalize-redirect-url url))
+
+(defun safe-next-url (raw)
+  "Return RAW canonicalized when it is a safe local path (starts with a single
+\"/\", not \"//\"), or NIL otherwise. Prevents open redirects and trailing-slash
+redirect loops."
+  (when (and (stringp raw)
+             (plusp (length raw))
+             (char= (char raw 0) #\/)
+             (not (and (> (length raw) 1) (char= (char raw 1) #\/))))
+    (canonicalize-redirect-url raw)))
 
 (defun redirect-response (url &key (code 302))
   "Return a Clack-style redirect response to URL.
@@ -112,7 +123,7 @@ Returns NIL when no route has that name."
                   (values (myway:find-route-by-name
                            (routing:routes-mapper (modules:module-routes mod))
                            short-kw)
-                          (modules:module-prefix mod))
+                          (modules:effective-module-prefix mod-kw mod))
                   ;; No module — full "module:route" as a single global name.
                   (global)))
             (global))))))

@@ -2,6 +2,7 @@
   (:use #:cl)
   (:local-nicknames (#:session #:shiso/auth/session)
                     (#:errors #:shiso/errors)
+                    (#:internal #:shiso/internal)
                     (#:timing #:shiso/timing)
                     (#:routing #:shiso/routing)
                     (#:i18n #:shiso/i18n)
@@ -162,8 +163,8 @@ connected; unexpected errors show the debug page until one is."))
   ;; Email waits in the queue if its thread can't start: the site serves.
   (handler-case (mail-queue:start-mail-queue)
     (error (condition)
-      (errors::write-log (format nil "~&[~a] EMAIL The queue's thread didn't start: ~a~%"
-                                 (errors::log-timestamp) condition))))
+      (internal:write-log (format nil "~&[~a] EMAIL The queue's thread didn't start: ~a~%"
+                                  (internal:format-utc-timestamp) condition))))
   (i18n:ensure-localisations)
   (ensure-woo-status-lines)
   (let ((wrapped (wrap-app (symbol-value app-symbol))))

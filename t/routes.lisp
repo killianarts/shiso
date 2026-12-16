@@ -1,12 +1,12 @@
 (defpackage #:shiso/t/routes
-  (:use #:cl #:lisp-unit2))
+  (:use #:cl #:lisp-unit2)
+  (:local-nicknames (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/routes)
 
 (defmacro with-fresh-routes (&body body)
   "Bind shiso:*routes* to a fresh routes instance for testing."
-  `(let ((shiso:*routes* (make-instance 'shiso:routes
-                                        :mapper (myway:make-mapper))))
+  `(th:with-isolated-registries (:routes)
      ,@body))
 
 (defun registered-routes ()

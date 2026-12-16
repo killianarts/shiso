@@ -1,43 +1,20 @@
 (defpackage #:shiso/t/static
-  (:use #:cl #:lisp-unit2))
+  (:use #:cl #:lisp-unit2)
+  (:local-nicknames (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/static)
 
 (defun write-text (path text)
-  (ensure-directories-exist path)
-  (with-open-file (out path :direction :output
-                            :if-exists :supersede
-                            :if-does-not-exist :create)
-    (write-string text out)))
+  (th:write-text-file path text))
 
 (defmacro with-temp-dir ((var) &body body)
-  `(let* ((,var (uiop:ensure-directory-pathname
-                 (merge-pathnames
-                  (format nil "shiso-static-test-~A/" (get-universal-time))
-                  (uiop:temporary-directory)))))
-     (ensure-directories-exist ,var)
-     (unwind-protect (progn ,@body)
-       (uiop:delete-directory-tree ,var :validate t :if-does-not-exist :ignore))))
+  `(th:with-temp-dir (,var :prefix "shiso-static-test")
+     ,@body))
 
 (defmacro with-clean-static-state (&body body)
   "Isolate manifest specials and the module registry."
-  (let ((saved-manifest (gensym))
-        (saved-path (gensym))
-        (saved-warned (gensym))
-        (saved-modules (gensym)))
-    `(let ((,saved-manifest shiso/static::*static-manifest*)
-           (,saved-path shiso/static::*static-manifest-path*)
-           (,saved-warned shiso/static::*cached-static-warned*)
-           (,saved-modules (alexandria:copy-hash-table shiso:*module-registry*)))
-       (setf shiso/static::*static-manifest* :absent
-             shiso/static::*static-manifest-path* nil
-             shiso/static::*cached-static-warned* (make-hash-table :test #'equal))
-       (clrhash shiso:*module-registry*)
-       (unwind-protect (let ((shiso/static:*project-static-root* nil)) ,@body)
-         (setf shiso/static::*static-manifest* ,saved-manifest
-               shiso/static::*static-manifest-path* ,saved-path
-               shiso/static::*cached-static-warned* ,saved-warned
-               shiso:*module-registry* ,saved-modules)))))
+  `(th:with-isolated-registries (:static :modules)
+     ,@body))
 
 (defun register-test-module (name static-root)
   (let ((mod (make-instance 'shiso:module

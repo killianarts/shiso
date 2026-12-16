@@ -1,17 +1,12 @@
 (defpackage #:shiso/t/forms
-  (:use #:cl #:lisp-unit2))
+  (:use #:cl #:lisp-unit2)
+  (:local-nicknames (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/forms)
 
-(defun fresh-registry ()
-  (clrhash shiso/models:*model-registry*))
-
 (defmacro with-fresh-registry (&body body)
-  (let ((saved (gensym "SAVED")))
-    `(let ((,saved (alexandria:copy-hash-table shiso/models:*model-registry*)))
-       (fresh-registry)
-       (unwind-protect (progn ,@body)
-         (setf shiso/models:*model-registry* ,saved)))))
+  `(th:with-isolated-registries (:models)
+     ,@body))
 
 (define-test integer-field-parses-string ()
   (let ((field (make-instance 'shiso/forms:integer-field :name 'age :label "Age")))

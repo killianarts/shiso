@@ -1,27 +1,13 @@
 (defpackage #:shiso/t/modules
-  (:use #:cl #:lisp-unit2))
+  (:use #:cl #:lisp-unit2)
+  (:local-nicknames (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/modules)
 
-(defun fresh-registry ()
-  "Clear the module registry for a clean test."
-  (clrhash shiso:*module-registry*))
-
-(defun fresh-routes ()
-  "Reset *routes* to a fresh mapper."
-  (setf shiso:*routes* (make-instance 'shiso:routes :mapper (myway:make-mapper))))
-
 (defmacro with-fresh-routes (&body body)
   "Execute BODY with a fresh module registry and fresh global routes."
-  (let ((saved-routes (gensym "SAVED-ROUTES"))
-        (saved-modules (gensym "SAVED-MODULES")))
-    `(let ((,saved-routes shiso:*routes*)
-           (,saved-modules (alexandria:copy-hash-table shiso:*module-registry*)))
-       (fresh-registry)
-       (fresh-routes)
-       (unwind-protect (progn ,@body)
-         (setf shiso:*module-registry* ,saved-modules
-               shiso:*routes* ,saved-routes)))))
+  `(th:with-isolated-registries (:modules :routes)
+     ,@body))
 
 (defun module-routes-list (mod)
   "Get all routes from a module's mapper as a list."
@@ -212,20 +198,7 @@
 
 (defun make-test-env (path &key (method :GET))
   "Create a minimal Lack environment for testing."
-  (list :request-method method
-        :request-uri path
-        :path-info path
-        :query-string ""
-        :server-name "localhost"
-        :server-port 5000
-        :server-protocol :http/1.1
-        :url-scheme "http"
-        :remote-addr "127.0.0.1"
-        :remote-port 12345
-        :content-type nil
-        :content-length nil
-        :headers (make-hash-table :test 'equal)
-        :input (make-string-input-stream "")))
+  (th:make-test-env path :method method))
 
 (define-test module-dispatches-unprefixed-route ()
   (with-fresh-routes
@@ -415,3 +388,21 @@
       (let ((slash-response (funcall app (make-test-env "/staff/"))))
         (assert-eql 301 (first slash-response))
         (assert-string= "/staff" (getf (second slash-response) :location))))))
+
+(define-test dual-mounted-module-binds-prefix-dynamically ()
+  (with-fresh-routes
+    (eval '(shiso:define-module dual-mod
+             (:urls (:GET "/here" (lambda () (shiso:http-response (shiso:url "dual-mod:here"))) "here"))))
+    (eval '(shiso:define-application dual-app ()
+             (:modules ("/v1" dual-mod)
+                       ("/v2" dual-mod))))
+    (let* ((app (symbol-value (intern "DUAL-APP" :cl-user)))
+           (mod (shiso:get-module :dual-mod))
+           (r2 (funcall app (make-test-env "/v2/here")))
+           (r1 (funcall app (make-test-env "/v1/here"))))
+      (assert-string= "/v2/here" (first (third r2))
+                      "Request through second mount should resolve URLs under /v2")
+      (assert-string= "/v1/here" (first (third r1))
+                      "Request through first mount should resolve URLs under /v1")
+      (assert-string= "/v1" (shiso:module-prefix mod)
+                      "Shared module-prefix slot must not be mutated by /v2 request"))))

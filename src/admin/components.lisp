@@ -2,6 +2,7 @@
   (:use #:cl)
   (:local-nicknames (#:ah #:almighty-html)
                     (#:models #:shiso/models)
+                    (#:internal #:shiso/internal)
                     (#:i18n #:shiso/i18n))
   (:export
    #:ac-admin-page
@@ -75,11 +76,6 @@ table.admin-table { width: 100%; border-collapse: collapse; }
              (h1 title))
            children))))))
 
-(defun humanize-symbol (sym)
-  (string-capitalize
-   (substitute #\Space #\-
-               (string-downcase (symbol-name sym)))))
-
 (ah:define-component ac-admin-table-column-headers (&key columns model-name children)
   (ah:</>
    ;; Important! We are returning multiple ths collected in a list. If we don't
@@ -89,18 +85,12 @@ table.admin-table { width: 100%; border-collapse: collapse; }
    ;; * TODO See if we can prevent this without a nesting function.
    (<>
      (loop :for col :in columns
-           :for fallback := (humanize-symbol col)
+           :for fallback := (internal:humanize-symbol col)
            :for label := (if model-name
                              (i18n:translate (i18n:message-id model-name col)
                                              :default fallback)
                              fallback)
            :collect (ah:</> (th label))))))
-
-(defun format-datetime-local (timestamp)
-  "Format a local-time:timestamp for HTML datetime-local input (no timezone offset)."
-  (local-time:format-timestring
-   nil timestamp
-   :format '(:year "-" (:month 2) "-" (:day 2) "T" (:hour 2) ":" (:min 2) ":" (:sec 2))))
 
 (ah:define-component ac-admin-table-rows (&key columns items model-name children)
   (ah:</>
@@ -116,7 +106,7 @@ table.admin-table { width: 100%; border-collapse: collapse; }
            :for cells := (loop :for col :in columns
                                :for val := (if (slot-boundp item col)
                                                (if (typep (slot-value item col) 'local-time:timestamp)
-                                                   (format-datetime-local (slot-value item col))
+                                                   (internal:format-datetime-local (slot-value item col))
                                                    (slot-value item col))
                                                "")
                                :collect (ah:</> (td (princ-to-string val))))

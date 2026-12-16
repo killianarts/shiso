@@ -4,7 +4,8 @@
                     (#:mail #:shiso/mail)
                     (#:server #:shiso/server)
                     (#:settei #:almighty-settei)
-                    (#:fake #:almighty-smtp/t/server)))
+                    (#:fake #:almighty-smtp/t/server)
+                    (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/mail-queue)
 
@@ -16,21 +17,17 @@
   "Run BODY with the QUEUE backend and a fresh queue database, and SETTINGS
 on top. Logged errors are kept out of the output."
   (let ((directory (gensym "DIRECTORY")))
-    `(let ((,directory (uiop:ensure-directory-pathname
-                        (merge-pathnames (format nil "shiso-queue-~a/" (almighty-email:random-token 4))
-                                         (uiop:temporary-directory))))
-           (*error-output* (make-broadcast-stream)))
-       (unwind-protect
-            (shiso:with-settings (:email/backend :queue
-                                  :email/queue-database (merge-pathnames "email.db" ,directory)
-                                  :email/default-from "Shiso <noreply@example.com>"
-                                  :email/host "localhost"
-                                  :email/security :none
-                                  :email/timeout 5
-                                  ,@settings)
-              (unwind-protect (progn ,@body)
-                (mq:close-mail-queue)))
-         (uiop:delete-directory-tree ,directory :validate t :if-does-not-exist :ignore)))))
+    `(th:with-temp-dir (,directory :prefix "shiso-queue")
+       (let ((*error-output* (make-broadcast-stream)))
+         (shiso:with-settings (:email/backend :queue
+                               :email/queue-database (merge-pathnames "email.db" ,directory)
+                               :email/default-from "Shiso <noreply@example.com>"
+                               :email/host "localhost"
+                               :email/security :none
+                               :email/timeout 5
+                               ,@settings)
+           (unwind-protect (progn ,@body)
+             (mq:close-mail-queue)))))))
 
 (defun rows ()
   "Each row of the queue, oldest first, as a plist."
@@ -60,15 +57,7 @@ on top. Logged errors are kept out of the output."
 (defun accept (server &rest replies)
   "Accept one message, answering each RCPT TO with the next of REPLIES.
 Return the message."
-  (fake:expect server "MAIL FROM:")
-  (fake:say server "250 ok")
-  (dolist (reply (or replies '("250 ok")))
-    (fake:expect server "RCPT TO:")
-    (fake:say server reply))
-  (fake:expect server "DATA")
-  (fake:say server "354 go on")
-  (prog1 (fake:hear-data server)
-    (fake:say server "250 queued")))
+  (apply #'th:smtp-accept server replies))
 
 (defun refuse-sender (server reply)
   (fake:expect server "MAIL FROM:")
@@ -230,21 +219,12 @@ Return the message."
 ;;; The request's transaction
 
 (defun make-env (method)
-  (list :request-method method :request-uri "/" :path-info "/" :script-name ""
-        :query-string nil :server-name "localhost" :server-port 5000
-        :server-protocol :http/1.1 :url-scheme "http" :remote-addr "127.0.0.1"
-        :remote-port 12345 :headers (make-hash-table :test 'equal)
-        :raw-body (flex:make-in-memory-input-stream #())))
+  (th:make-test-env "/" :method method :query nil :accept nil :host nil))
 
 (defmacro with-request-database (&body body)
   "A database for the request's transaction, apart from the queue's."
-  `(let ((saved mito:*connection*))
-     (unwind-protect
-          (progn
-            (setf mito:*connection* (dbi:connect :sqlite3 :database-name ":memory:"))
-            ,@body)
-       (ignore-errors (dbi:disconnect mito:*connection*))
-       (setf mito:*connection* saved))))
+  `(th:with-memory-db (:silence-logger nil)
+     ,@body))
 
 (defun post (handler)
   "Run HANDLER as a POST, in the request's transaction. Return its response,
