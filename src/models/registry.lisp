@@ -135,9 +135,6 @@ with that name is registered."
 (defun get-model-name (model-name-str)
   (resolve-model-name model-name-str))
 
-#+nil
-(get-model-name "book")
-
 (defun model-fields (model-name)
   "Return the list of slot-metadata for MODEL-NAME, in declaration order."
   (let ((metadata (gethash (resolve-model-name model-name) *model-registry*)))
@@ -157,38 +154,26 @@ with that name is registered."
 (defun all-models ()
   "Return a list of all registered model name symbols."
   (loop :for name :being :the :hash-keys :of *model-registry* :collect name))
-#+nil
-(all-models)
-
-(defun field-name (f)
-  (meta:slot-metadata-name f))
-
-(defun field-col-type (f)
-  (meta:slot-metadata-col-type f))
 
 (defun field-verbose-name (f)
   "Return the verbose name, or auto-derive one from the slot name."
   (or (meta:slot-metadata-verbose-name f)
       (internal:humanize-symbol (meta:slot-metadata-name f))))
 
-(defun field-help-text (f)
-  (meta:slot-metadata-help-text f))
-
-(defun field-validators (f)
-  (meta:slot-metadata-validators f))
-
-(defun field-choices (f)
-  (meta:slot-metadata-choices f))
-
-(defun field-blankp (f)
-  (meta:slot-metadata-blankp f))
-
-(defun field-editablep (f)
-  (meta:slot-metadata-editablep f))
-
-(defun field-widget (f)
-  (meta:slot-metadata-widget f))
-
-(defun field-foreign-key (f)
-  "Return the target-model name string for an FK column, or NIL."
-  (meta:slot-metadata-foreign-key f))
+(macrolet ((define-field-readers (&body readers)
+             `(progn
+                ,@(loop for (name accessor . documentation) in readers
+                        collect `(defun ,name (f)
+                                   ,@documentation
+                                   (,accessor f))))))
+  (define-field-readers
+    (field-name meta:slot-metadata-name)
+    (field-col-type meta:slot-metadata-col-type)
+    (field-help-text meta:slot-metadata-help-text)
+    (field-validators meta:slot-metadata-validators)
+    (field-choices meta:slot-metadata-choices)
+    (field-blankp meta:slot-metadata-blankp)
+    (field-editablep meta:slot-metadata-editablep)
+    (field-widget meta:slot-metadata-widget)
+    (field-foreign-key meta:slot-metadata-foreign-key
+     "Return the target-model name string for an FK column, or NIL.")))

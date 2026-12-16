@@ -22,7 +22,7 @@ registry.
 
 ** URL specs
 
-Each =URL-SPEC= is =(METHOD PATH CONTROLLER NAME)=:
+Each =URL-SPEC= is =(METHOD PATH CONTROLLER NAME &key GUARD)=:
 
 #+begin_src lisp
 (:GET            "/"            'controllers:index   "index")
@@ -44,6 +44,9 @@ Each =URL-SPEC= is =(METHOD PATH CONTROLLER NAME)=:
   (e.g. ="detail"=). Stored as a MyWay keyword on that module's
   mapper. Reverse from elsewhere as ="MODULE-NAME:NAME"=
   (e.g. ="polls:detail"=); =shiso:url= resolves the module half.
+- *GUARD* — optional. =:guard SPEC= replaces the module's guard for this
+  route, and =:guard nil= removes it. See
+  [[file:auth.org][reference: auth]].
 
 ** Effect
 
@@ -59,7 +62,15 @@ visible on the next request.
 At compile/load time, =define-module= checks for a =static/=
 sub-directory next to its source file. If one exists, the module
 records its absolute path as =module-static-root=, and the static
-middleware serves =/static/<module-name>/*= from there.
+middleware serves =/static/<module-name>/*= from there. It records a
+=locale/= sub-directory the same way.
+
+A program that you copy to another machine doesn't find those absolute
+paths. It then looks for the same directory under the current directory.
+The path it uses is relative to the project's root. That is the nearest
+directory above the module's with a =.asd= file. For example, it looks for
+=src/modules/blog/static/=. Run the program from a directory that holds
+those files.
 
 * =define-application=  /macro/
 
@@ -82,7 +93,9 @@ The pipeline assembled in order:
 
 1. *Multi-root static middleware* — serves =/static/*= from the
    project's =static/= directory plus every registered module's
-   =static/= directory.
+   =static/= directory. It finds these directories when a request
+   arrives. If the project directory from compile time doesn't exist, it
+   serves =static/= under the current directory.
 2. *Trailing-slash normaliser* — 301-redirects any =/foo/= to =/foo=.
 3. *Module mounts* — one wrapper per =(PREFIX MODULE)= pair. Each
    checks the prefix, strips it, dispatches to the module, and falls

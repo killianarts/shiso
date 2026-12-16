@@ -72,7 +72,8 @@
 
   (:import-from #:shiso/management
                 #:run-cli
-                #:register-command)
+                #:register-command
+                #:define-command)
 
   (:import-from #:shiso/admin
                 #:define-admin)
@@ -98,6 +99,8 @@
                 #:delete-session
                 #:authenticate
                 #:check-guard
+                #:with-guard
+                #:guard-controller
                 #:require-login
                 #:require-staff
                 #:login-required
@@ -512,6 +515,7 @@
    ;; Management commands (app-binary CLI)
    #:run-cli
    #:register-command
+   #:define-command
 
    ;; Admin
    #:define-admin
@@ -580,6 +584,8 @@
    #:delete-session
    #:authenticate
    #:check-guard
+   #:with-guard
+   #:guard-controller
    #:require-login
    #:require-staff
    #:login-required

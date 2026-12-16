@@ -44,10 +44,30 @@ default is appended, then your override. Most HTTP stacks honour the
 last value (yours), but if you're picky about wire format,
 construct the response list by hand.
 
+* =text-response= / =json-response= / =html-fragment-response=  /functions/
+
+#+begin_src lisp
+(shiso:text-response BODY &key (code 200) (headers nil)) => clack-response
+(shiso:json-response BODY &key (code 200) (headers nil)) => clack-response
+(shiso:html-fragment-response BODY &key (code 200) (headers nil)) => clack-response
+#+end_src
+
+Build a response with a fixed content type. =BODY= is a string, and
+=HEADERS= is a plist of further headers.
+
+| =text-response=          | =text/plain; charset=utf-8=       |
+| =json-response=          | =application/json; charset=utf-8= |
+| =html-fragment-response= | =text/html; charset=utf-8=        |
+
+#+begin_src lisp
+(shiso:json-response "[]" :headers '(:x-total "0"))
+;; => (200 (:content-type "application/json; charset=utf-8" :x-total "0") ("[]"))
+#+end_src
+
 * =xml-response=  /function/
 
 #+begin_src lisp
-(shiso:xml-response BODY &key (code 200)) => clack-response
+(shiso:xml-response BODY &key (code 200) (headers nil)) => clack-response
 #+end_src
 
 Build a response of XML. =BODY= is a string, sent as

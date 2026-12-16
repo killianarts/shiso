@@ -81,9 +81,10 @@ with the hex segment removed. Otherwise return NIL.
 compiled: the one its /static/ middleware serves. NIL until then.")
 
 (defun project-static-root ()
-  "*PROJECT-STATIC-ROOT*, or static/ under the current directory without one.
-Not the current directory first: a deployed binary often runs elsewhere."
-  (or *project-static-root*
+  "*PROJECT-STATIC-ROOT* if that directory exists, or static/ under the current
+directory. The current directory doesn't come first: a program run on the
+machine that built it often runs elsewhere."
+  (or (internal:resolve-existing-directory *project-static-root*)
       (merge-pathnames "static/" (uiop:getcwd))))
 
 (defun default-manifest-path ()
@@ -221,21 +222,39 @@ Each module's static/ dir is served under /static/<module-name>/."
   (let (roots)
     (maphash
      (lambda (name module)
-       (let ((src (shiso/modules:module-static-root module)))
+       (let ((src (shiso/modules:effective-module-static-root module)))
          (when src
-           (push (cons (string-downcase (string name))
-                       (pathname src))
+           (push (cons (string-downcase (string name)) src)
                  roots))))
      shiso/modules:*module-registry*)
     roots))
+
+(defun safe-relative-path-p (path)
+  "True when PATH, which may come from a request, can only name a file inside
+the directory it is merged with. It has no empty, \".\" or \"..\" segment, so it
+isn't absolute. No segment starts with \"~\", which would name a home
+directory, and there is no backslash, which would escape a character."
+  (and (notany (lambda (char) (member char '(#\\ #\Nul))) path)
+       (loop for segment in (uiop:split-string path :separator "/")
+             never (or (member segment '("" "." "..") :test #'string=)
+                       (char= (char segment 0) #\~)))))
+
+(defun file-under (relative-path directory)
+  "The pathname of RELATIVE-PATH, written with \"/\", under DIRECTORY. It isn't
+read as a Lisp namestring, in which \"SYS:\" would name a logical host and so
+lead anywhere."
+  (uiop:merge-pathnames* (uiop:parse-unix-namestring relative-path) directory))
 
 (defun locate-in-roots (relative-path project-root module-roots)
   "Search for RELATIVE-PATH in PROJECT-ROOT first, then in module roots.
 For module roots, if RELATIVE-PATH starts with a module name, strip it
 and look in that module's static dir.
-Returns the resolved pathname or NIL."
+Returns the resolved pathname, or NIL, as for a RELATIVE-PATH that leads out of
+those directories."
+  (unless (safe-relative-path-p relative-path)
+    (return-from locate-in-roots nil))
   ;; 1. Try project-wide static/ directory first
-  (let ((project-file (merge-pathnames relative-path project-root)))
+  (let ((project-file (file-under relative-path project-root)))
     (when (and (uiop:file-exists-p project-file)
                (not (uiop:directory-pathname-p project-file)))
       (return-from locate-in-roots project-file)))
@@ -246,7 +265,7 @@ Returns the resolved pathname or NIL."
              (rest (subseq relative-path (1+ slash-pos)))
              (entry (assoc prefix module-roots :test #'string=)))
         (when entry
-          (let ((file (merge-pathnames rest (cdr entry))))
+          (let ((file (file-under rest (cdr entry))))
             (when (and (uiop:file-exists-p file)
                        (not (uiop:directory-pathname-p file)))
               file)))))))
@@ -263,8 +282,10 @@ Tries the exact path, then a content-hash-stripped form."
 
 (defun make-static-middleware (app &key (path "/static/") project-root module-roots)
   "Lack middleware that searches multiple roots for static files.
-PROJECT-ROOT is the project-wide static/ directory.
-MODULE-ROOTS is an alist of (module-name . pathname) from module-static-roots.
+PROJECT-ROOT is the project-wide static/ directory. When it is NIL or doesn't
+exist, (PROJECT-STATIC-ROOT) takes its place.
+MODULE-ROOTS is an alist of (module-name . pathname). When it is NIL,
+(MODULE-STATIC-ROOTS) is read on each request.
 
 Request flow for /static/books/cover.png:
   1. Strip /static/ prefix → 'books/cover.png'
@@ -278,9 +299,11 @@ Request flow for /static/books/cover.png:
         (if (and (>= (length request-path) prefix-len)
                  (string= path request-path :end2 prefix-len))
             (let* ((relative (subseq request-path prefix-len))
-                   (file (locate-static-file relative
-                                             :project-root project-root
-                                             :module-roots module-roots)))
+                   (file (locate-static-file
+                          relative
+                          :project-root (or (internal:resolve-existing-directory project-root)
+                                            (project-static-root))
+                          :module-roots (or module-roots (module-static-roots)))))
               (if file
                   ;; Use Lack's file serving with proper MIME types + caching
                   (let ((file-app (make-instance 'lack-app-file
@@ -351,10 +374,11 @@ logical paths to hashed paths. Old hashed files are left in place
   (let ((manifest (when hash (make-hash-table :test #'equal))))
     (maphash
      (lambda (name module)
-       (let ((src (shiso/modules:module-static-root module)))
-         (when src
+       (let ((src-path (shiso/modules:effective-module-static-root module)))
+         ;; A module whose static/ holds TARGET, as when both are the
+         ;; project's static/, would be copied into itself without end.
+         (when (and src-path (not (uiop:subpathp target src-path)))
            (let* ((mod-name (string-downcase (string name)))
-                  (src-path (pathname src))
                   (dest (merge-pathnames
                          (make-pathname :directory `(:relative ,mod-name))
                          target)))

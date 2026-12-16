@@ -21,20 +21,17 @@
 
 ;;; Conditions
 
-(define-condition settings-invalid (settei:settings-invalid) ())
-(define-condition setting-invalid (settei:setting-invalid) ())
-(define-condition setting-unknown (settei:setting-unknown) ())
-(define-condition settings-not-loaded (settei:settings-not-loaded) ())
-(define-condition secret-configured (settei:secret-configured) ())
-(define-condition unknown-setting-warning (settei:unknown-setting-warning) ())
-
-(loop for (library ours) in '((settei:settings-invalid settings-invalid)
-                              (settei:setting-invalid setting-invalid)
-                              (settei:setting-unknown setting-unknown)
-                              (settei:settings-not-loaded settings-not-loaded)
-                              (settei:secret-configured secret-configured)
-                              (settei:unknown-setting-warning unknown-setting-warning))
-      do (settei:use-condition-class library ours))
+(macrolet ((rebrand-settei-conditions (&rest names)
+             "Define each of NAMES as a subclass of almighty-settei's condition
+of the same name, and have the library signal it."
+             `(progn
+                ,@(loop for name in names
+                        for library = (find-symbol (symbol-name name) :almighty-settei)
+                        collect `(define-condition ,name (,library) ())
+                        collect `(settei:use-condition-class ',library ',name)))))
+  (rebrand-settei-conditions settings-invalid setting-invalid setting-unknown
+                             settings-not-loaded secret-configured
+                             unknown-setting-warning))
 
 ;;; The environment, and variables' names
 

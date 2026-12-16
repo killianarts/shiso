@@ -125,6 +125,9 @@ default instead. See [[file:validators.org][Reference: validators]].
 =max-length= larger than the column. See
 [[file:validators.org][contradictions]].
 
+Your own field types don't need to return =:initarg=. A slot gets
+=:initarg :NAME= unless the field type or the slot gives one.
+
 ** Foreign keys (=:foreign-key=)
 
 A slot with =:foreign-key "target-model"= becomes a plain integer

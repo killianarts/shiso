@@ -13,6 +13,7 @@ highlights; the sections after them list every change.
 Run a Shiso site in production with less risk, in more than one
 language, and send email from it.
 
+- *Security.* Critical security hole fixed. See Fixed below.
 - *Settings.* Configure Shiso and every module in one file with
   =shiso:configure=, and give each machine its own values in its
   environment. A misconfigured server refuses to start and tells you
@@ -53,6 +54,12 @@ language, and send email from it.
 - *Speed.* See where each request's time goes, in Lisp, the database
   or the network, so you fix the slow part. Name your own phases with
   =shiso:with-timing=.
+- *Commands.* Run your own maintenance tasks from your application's
+  binary, with =shiso:define-command=.
+- *Access control.* Protect a whole module and still leave one page open,
+  with =:guard= on a route in =shiso:define-module=.
+- *Deployment.* Copy your program to a server and keep each module's
+  styles and translations, as declared by =shiso:define-module=.
 
 ** Added
 
@@ -248,6 +255,15 @@ language, and send email from it.
   - Shiso builds messages with the new almighty-email library and sends
     them with the new almighty-smtp. Both are MIT-licensed.
   - See the how-to "Send email".
+- =shiso:define-command= defines a management command with its options
+  and arguments bound as variables.
+- =shiso:with-guard= and =shiso:guard-controller= apply any guard spec to
+  a controller.
+- A URL spec in =define-module= accepts =:guard=, to replace or remove
+  the module's guard for that route.
+- =text-response=, =json-response=, =xml-response= and
+  =html-fragment-response= accept =:headers=.
+- A field type that you define no longer needs to return =:initarg=.
 
 ** Fixed
 
@@ -293,6 +309,16 @@ language, and send email from it.
   emails, background jobs or another module's first page were wrong.
   =define-application= now sets each module's prefix when it's
   evaluated, and a re-evaluated =define-module= keeps it.
+- Security: the =/static/= middleware served files from outside the
+  =static/= directories. A path such as =/static/../.env= returned any
+  file that the server could read.
+- A program copied to another machine didn't find its modules' =static/=
+  and =locale/= directories. It now looks for them under the current
+  directory.
+- =collect-static= copied nothing on a machine other than the one that
+  built the program.
+- A guarded module answered every path under its prefix, so a later
+  module at the same prefix never received them.
 
 ** Upgrading
 
@@ -360,6 +386,10 @@ language, and send email from it.
     =(or :decimal :null)=. A blank value is now NIL, not an empty string.
 27. Write a raw decimal column type as =(:numeric (8 2))=, not
     =(:numeric 8 2)=.
+28. If you add routes to a guarded module with =myway:connect=, add them
+    with =define-route= instead. A guard no longer protects the former.
+29. If your tests expect a redirect for an unknown path under a guarded
+    module, expect a 404.
 
 ** Changed
 
@@ -408,6 +438,11 @@ language, and send email from it.
 - =shiso:current-path= returns the full request path (=script-name=
   plus =path-info=), not only the =path-info= after the mount.
 - =canonicalize-path= and =canonicalize-redirect-url= are exported.
+- A module's guard runs after a route matches, not before. An unknown
+  path under a guarded module returns 404, and a wrong method returns
+  405. An =OPTIONS= request gets 204 and =Allow=.
+- =define-application= always serves =/static/=, even when it finds no
+  =static/= directory at compile time.
 
 ** Removed
 

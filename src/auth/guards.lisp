@@ -1,7 +1,6 @@
 (defpackage #:shiso/auth/guards
   (:use #:cl)
-  (:local-nicknames (#:modules #:shiso/modules)
-                    (#:errors #:shiso/errors)
+  (:local-nicknames (#:errors #:shiso/errors)
                     (#:user #:shiso/auth/user)
                     (#:session #:shiso/auth/session)
                     (#:req #:lack/request)
@@ -12,6 +11,8 @@
    #:check-guard-from-env
    #:evaluate-guard
    ;; Per-controller / functional guards
+   #:with-guard
+   #:guard-controller
    #:require-login
    #:require-staff
    #:login-required
@@ -57,8 +58,7 @@ hit an :anonymous-only page.")
 
 (defun forbidden-response (&optional env)
   "The 403 page from the error-page registry (SHISO:DEFINE-ERROR-PAGE 403).
-Returned, not signalled: a guard's result is a response, and the module's
-:around method marks it handled."
+Returned, not signalled: a guard's result is a response."
   (errors:render-error-response (make-condition 'errors:forbidden) env))
 
 (defun redirect-post-login ()
@@ -106,48 +106,52 @@ login redirect's `next' parameter; pass NIL if you don't have one."
 Use inside controllers."
   (check-guard-from-env spec (req:request-env shiso/requests:*request*)))
 
-;;; ----------------------------------------------------------------------
-;;; Module-level guard: an :around method on the module's call gates the
-;;; dispatcher in `shiso/requests'.
-
-(defmethod lack/component:call :around ((this modules:module) env)
-  (let ((guard (modules:module-guard this)))
-    (if guard
-        (let ((result (check-guard-from-env guard env)))
-          (if (eq result :allow)
-              (call-next-method)
-              ;; Guard rejection is a real response (e.g. redirect to
-              ;; /login); flag it as handled so the mount wrapper does
-              ;; not fall through to the next mounted module.
-              (values result t)))
-        (call-next-method))))
+;; DEFINE-MODULE's guards: each guarded route asks CHECK-GUARD.
+(setf shiso/routing:*route-guard-checker* 'check-guard)
 
 ;;; ----------------------------------------------------------------------
 ;;; Per-controller decorators.
 
-(defun require-login (controller)
-  "Wrap CONTROLLER so it short-circuits with a login redirect when the
+(defmacro with-guard (spec &body body)
+  "Evaluate BODY only if the guard SPEC, which isn't evaluated, allows the
+current request. Otherwise return the guard's response. Use as the
+controller's tail expression.
+
+  (shiso:with-guard (:require :login)
+    (render-profile))"
+  (let ((result (gensym "GUARD")))
+    `(let ((,result (check-guard ',spec)))
+       (if (eq ,result :allow) (progn ,@body) ,result))))
+
+(defun guard-controller (spec controller)
+  "Wrap CONTROLLER so it runs only when the guard SPEC allows the current
+request. Otherwise the wrapper returns the guard's response."
+  (lambda (&rest args)
+    (let ((result (check-guard spec)))
+      (if (eq result :allow) (apply controller args) result))))
+
+(macrolet ((define-guard-shorthand (spec &key function function-documentation
+                                              macro macro-documentation)
+             `(progn
+                (defun ,function (controller)
+                  ,function-documentation
+                  (guard-controller ',spec controller))
+                (defmacro ,macro (&body body)
+                  ,macro-documentation
+                  (list* 'with-guard ',spec body)))))
+  (define-guard-shorthand (:require :login)
+    :function require-login
+    :function-documentation
+    "Wrap CONTROLLER so it short-circuits with a login redirect when the
 request is anonymous."
-  (lambda (&rest args)
-    (let ((r (check-guard '(:require :login))))
-      (if (eq r :allow) (apply controller args) r))))
-
-(defun require-staff (controller)
-  "Like `require-login' but also requires is-staff."
-  (lambda (&rest args)
-    (let ((r (check-guard '(:require :staff))))
-      (if (eq r :allow) (apply controller args) r))))
-
-(defmacro login-required (&body body)
-  "Evaluate BODY only if the request is authenticated. Otherwise the form
-returns a login redirect. Use as the controller's tail expression."
-  (let ((g (gensym "GUARD")))
-    `(let ((,g (check-guard '(:require :login))))
-       (if (eq ,g :allow) (progn ,@body) ,g))))
-
-(defmacro staff-required (&body body)
-  "Evaluate BODY only if the request is an authenticated staff user.
-Use as the controller's tail expression."
-  (let ((g (gensym "GUARD")))
-    `(let ((,g (check-guard '(:require :staff))))
-       (if (eq ,g :allow) (progn ,@body) ,g))))
+    :macro login-required
+    :macro-documentation
+    "Evaluate BODY only if the request is authenticated. Otherwise the form
+returns a login redirect. Use as the controller's tail expression.")
+  (define-guard-shorthand (:require :staff)
+    :function require-staff
+    :function-documentation "Like `require-login' but also requires is-staff."
+    :macro staff-required
+    :macro-documentation
+    "Evaluate BODY only if the request is an authenticated staff user.
+Use as the controller's tail expression."))

@@ -10,7 +10,7 @@ The auth subsystem ships:
   connection).
 - A CSRF middleware (Lack's CSRF, installed alongside sessions).
 - A =shiso-auth= routing module with =/login=, =/logout=, =/signup=.
-- Three layers of route guards.
+- Route guards for modules, single routes and controllers.
 
 * Password helpers
 
@@ -161,8 +161,8 @@ user or =NIL=. /Does not log in/ — caller decides whether to call
 
 * Guards
 
-A guard is a spec attached to a module or wrapped around a
-controller. The accepted specs:
+A guard is a spec that you attach to a module or a route, or check in a
+controller. These are the specs:
 
 | =NIL=                              | Always allow                        |
 | =(:require :login)=                | Any authenticated user              |
@@ -179,7 +179,7 @@ controller. The accepted specs:
 
 ** Module-level guards
 
-Attach via =define-module=:
+Attach a guard with =define-module=:
 
 #+begin_src lisp
 (shiso:define-module dashboard
@@ -189,24 +189,53 @@ Attach via =define-module=:
     …))
 #+end_src
 
-Implemented as an =:around= method on
-=lack/component:call (module env)= that calls =check-guard-from-env=
-on the module's =guard= slot. Rejections become 302/403; allows
-=:call-next-method=.
+Each route in the module checks the guard before it calls its
+controller. A rejected request gets the 302 or 403 response instead.
 
-** Per-controller decorators
+The guard runs only when a route matches. A path that no route matches
+goes to the next mounted module, or gets a 404. A method that no route
+accepts gets a 405.
 
-| =(login-required &body BODY)=  | macro — runs body if logged in, else returns 302/403 |
-| =(staff-required &body BODY)=  | macro — runs body if staff, else returns 302/403     |
-| =(require-login CONTROLLER)=   | function — returns a guarded wrapper                 |
-| =(require-staff CONTROLLER)=   | function — returns a guarded wrapper                 |
+A guard protects the routes that =define-module= and =define-route=
+create. It doesn't protect a route that you add with =myway:connect=.
 
-The functional forms are useful when registering a guarded version
-of an existing controller:
+** Per-route guards
+
+End a URL spec with =:guard= to override the module's guard for that
+route:
 
 #+begin_src lisp
+(shiso:define-module staff
+  (:guard (:require :staff))
+  (:urls
+    (:GET "/"        'index        "index")                      ; staff only
+    (:GET "/help"    'help-page    "help"    :guard nil)         ; anyone
+    (:GET "/account" 'account-page "account" :guard (:require :login))))
+#+end_src
+
+A per-route =:guard= also works in a module that has no guard.
+=define-route= takes the same =:guard= argument.
+
+** Per-controller guards
+
+| =(with-guard SPEC &body BODY)=     | macro: runs =BODY= if =SPEC= allows the request       |
+| =(guard-controller SPEC FUNCTION)= | function: returns a guarded wrapper around =FUNCTION= |
+| =(login-required &body BODY)=      | macro: =with-guard= with =(:require :login)=          |
+| =(staff-required &body BODY)=      | macro: =with-guard= with =(:require :staff)=          |
+| =(require-login CONTROLLER)=       | function: =guard-controller= with =(:require :login)= |
+| =(require-staff CONTROLLER)=       | function: =guard-controller= with =(:require :staff)= |
+
+=with-guard= doesn't evaluate =SPEC=. =guard-controller= is a function,
+so quote the spec that you pass to it:
+
+#+begin_src lisp
+(defun profile ()
+  (shiso:with-guard (:require :login)
+    (render-profile)))
+
 (s:define-routes secret-area
-  (:GET "/secret" (shiso/auth:require-login #'my-handler) "secret"))
+  (:GET "/secret" (shiso:guard-controller '(:require :staff) #'my-handler)
+        "secret"))
 #+end_src
 
 ** =check-guard=  /function/

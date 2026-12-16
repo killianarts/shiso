@@ -123,6 +123,13 @@ Accepted guard specs:
 | =(:require :anonymous)=                    | Only logged-out visitors            |
 | =(:require (:predicate =FN=))=             | =FN= called on user, truthy = allow |
 
+To leave one route of a guarded module open, end its URL spec with
+=:guard nil=:
+
+#+begin_src lisp
+(:GET "/help" 'dashboard-help "help" :guard nil)
+#+end_src
+
 For a single controller instead of a whole module:
 
 #+begin_src lisp

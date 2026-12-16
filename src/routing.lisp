@@ -2,16 +2,20 @@
   (:use #:cl)
   (:local-nicknames (#:modules #:shiso/modules)
                     (#:errors #:shiso/errors)
-                    (#:timing #:shiso/timing))
+                    (#:timing #:shiso/timing)
+                    (#:internal #:shiso/internal))
   (:export
    ;; Typed route parameters
    #:define-path-converter
    #:find-path-converter
    #:*path-converters*
    #:route-url-params
+   #:route-parameter-names
+   #:not-handled
    #:allowed-methods-for
    #:describe-mount-routes
    #:*auto-options*
+   #:*route-guard-checker*
    #:routes
    #:routes-mapper
    #:*routes*
@@ -102,7 +106,19 @@
     (canonicalize-path full)))
 
 (defclass routes ()
-  ((mapper :initarg :mapper :reader routes-mapper :initform nil)))
+  ((mapper :initarg :mapper :reader routes-mapper :initform nil)
+   ;; The module these routes belong to, or NIL, as for *ROUTES*. Its guard
+   ;; is the one a route inherits.
+   (module :accessor routes-module :initform nil)))
+
+(defmethod initialize-instance :after ((module modules:module)
+                                       &key ((:routes table)))
+  (when (typep table 'routes)
+    (setf (routes-module table) module)))
+
+(defvar *route-guard-checker* nil
+  "Function of a guard spec that returns :ALLOW, or the response that rejects
+the current request. shiso/auth, which loads after this file, sets it.")
 
 (defparameter *routes* (make-instance 'routes :mapper (myway:make-mapper)))
 
@@ -127,8 +143,10 @@
   parse    ; string → (values value t), or (values nil nil) to reject
   to-url)  ; value → string, for SHISO:URL
 
-(defvar *path-converters* (make-hash-table :test 'equal)
-  "Converters by lowercase name. Looked up per request, so redefining one
+(internal:define-registry
+  :var *path-converters*
+  :test equal
+  :documentation "Converters by lowercase name. Looked up per request, so redefining one
 takes effect at once.")
 
 (defun find-path-converter (name &optional (errorp t))
@@ -234,37 +252,60 @@ NIL when a converter rejects its value."
                                    value)))
         params)))
 
-(defun make-endpoint (fn param-keys &key converters regexp label)
+(defun route-parameter-names (route)
+  "The keywords naming ROUTE's path parameters, as :ID for \"/<int:id>\"."
+  (remove :splat (myway.rule::rule-param-keys (myway:route-rule route))))
+
+(defun call-guarded (spec controller arguments)
+  "Apply CONTROLLER to ARGUMENTS if the guard SPEC allows the current request.
+Otherwise return the guard's response."
+  (if (null spec)
+      (apply controller arguments)
+      (let ((result
+              (if *route-guard-checker*
+                  (funcall *route-guard-checker* spec)
+                  (error "A route has the guard ~S, but nothing can check it. ~
+Load shiso/auth." spec))))
+        (if (eq result :allow)
+            (apply controller arguments)
+            result))))
+
+(defun make-endpoint (fn param-keys &key converters regexp label routes (guard :inherit))
   "The MyWay handler for controller FN: calls it with the route's parameters,
 converted when typed, or with a regex route's captures. LABEL,
-\"module:name\", goes in the request's access-log line."
+\"module:name\", goes in the request's access-log line. GUARD protects the
+route; :INHERIT, the default, means the guard of the module that owns ROUTES,
+read on each request."
   (let ((fn (if (functionp fn)
                 (let ((name (nth-value 2 (function-lambda-expression fn))))
                   (if (symbolp name) name fn))
                 fn)))
-    (cond
-      (regexp
-       (lambda (params)
-         (timing:note-route label)
-         (apply fn (getf params :captures))))
-      (converters
-       (lambda (params)
-         (multiple-value-bind (args ok) (convert-params param-keys params converters)
-           (cond (ok
-                  (timing:note-route label)
-                  (apply fn args))
-                 ;; Not a match after all: let later routes try. NIL when
-                 ;; none does; the module treats that as a miss.
-                 (t (values (myway:next-route)))))))
-      (param-keys
-       (lambda (params)
-         (timing:note-route label)
-         (apply fn (mapcar (lambda (key) (getf params key)) param-keys))))
-      (t
-       (lambda (params)
-         (declare (ignore params))
-         (timing:note-route label)
-         (funcall fn))))))
+    (flet ((run (arguments)
+             (timing:note-route label)
+             (call-guarded
+              (if (eq guard :inherit)
+                  (let ((module (and routes (routes-module routes))))
+                    (and module (modules:module-guard module)))
+                  guard)
+              fn arguments)))
+      (cond
+        (regexp
+         (lambda (params)
+           (run (getf params :captures))))
+        (converters
+         (lambda (params)
+           (multiple-value-bind (args ok) (convert-params param-keys params converters)
+             (cond (ok (run args))
+                   ;; Not a match after all: let later routes try. NIL when
+                   ;; none does; the module treats that as a miss.
+                   (t (values (myway:next-route)))))))
+        (param-keys
+         (lambda (params)
+           (run (mapcar (lambda (key) (getf params key)) param-keys))))
+        (t
+         (lambda (params)
+           (declare (ignore params))
+           (run '())))))))
 
 (defun to-symbol-form (fn-form)
   "Function version of to-symbol for use inside macro bodies at expansion time.
@@ -303,10 +344,12 @@ name is \"ADMIN:USERS\")."
     (string (intern (string-upcase name) :keyword))))
 
 (defun define-route (method routing-rule &key controller name (regexp nil) (routes *routes*)
-                                              module)
+                                              module (guard :inherit))
   "Register ROUTING-RULE on ROUTES (default `*routes*').
 NAME is stored as a MyWay route name keyword (see `coerce-route-name').
 MODULE, a string, names the route \"module:name\" in the access log.
+GUARD is a guard spec such as (:require :login), or NIL for none. :INHERIT,
+the default, means the guard of the module that owns ROUTES.
 Module routes should use a short name unique within that module's
 mapper (e.g. \"index\"); reverse URLs with `shiso:url' as
 \"module:index\". Global `define-routes' may use a unique dotted name
@@ -321,6 +364,7 @@ on the shared mapper."
                             rule
                             (make-endpoint controller param-keys
                                            :converters converters :regexp regexp
+                                           :routes routes :guard guard
                                            :label (cond ((and module name)
                                                          (format nil "~A:~(~A~)" module name))
                                                         (name (format nil "~(~A~)" name))))
@@ -352,6 +396,33 @@ namespaces). Prefer `define-module' for normal apps."
                                          :controller ,controller-symbol
                                          :name ,full-name)))))))
 
+(defun project-root-of (directory)
+  "The root of the project that DIRECTORY, a module's, belongs to. It is the
+nearest directory above DIRECTORY with a .asd file; a module's own .asd doesn't
+count. Without one, it is DIRECTORY if that has a .asd file, or else the
+nearest directory above it with static/ or locale/. NIL when there is none."
+  (let* ((above (loop for dir = directory then parent
+                      for parent = (uiop:pathname-parent-directory-pathname dir)
+                      until (equal dir parent)
+                      collect parent))
+         (system-p (lambda (dir) (uiop:directory-files dir "*.asd"))))
+    (or (find-if system-p above)
+        (and (funcall system-p directory) directory)
+        (find-if (lambda (dir)
+                   (or (uiop:directory-exists-p (merge-pathnames "static/" dir))
+                       (uiop:directory-exists-p (merge-pathnames "locale/" dir))))
+                 above))))
+
+(defun module-relative-directory (module-directory module-name subdirectory)
+  "SUBDIRECTORY, such as \"static/\", of the module MODULE-NAME in
+MODULE-DIRECTORY, relative to its project's root. A program looks there when
+the directory it was compiled from doesn't exist."
+  (let ((root (project-root-of module-directory)))
+    (if root
+        (namestring (uiop:enough-pathname
+                     (merge-pathnames subdirectory module-directory) root))
+        (format nil "src/modules/~(~A~)/~A" module-name subdirectory))))
+
 (defmacro define-module (name &body options)
   "Define a module with routes on a per-module mapper (un-prefixed).
 
@@ -360,7 +431,7 @@ Usage:
     (:urls (:GET         \"/\"       'controllers:index  \"index\")
            ((:GET :POST) \"/create\" 'controllers:create \"create\")))
 
-Each URL spec is (METHOD PATH CONTROLLER NAME).
+Each URL spec is (METHOD PATH CONTROLLER NAME &key GUARD).
 METHOD can be a keyword or a list of keywords.
 Routes are registered with their original paths on the module's own
 mapper under the short NAME (e.g. :INDEX). Reverse with
@@ -369,8 +440,20 @@ MyWay only sees the short name.
 The module instance is stored in the registry for url generation and mounting.
 
 A :guard option attaches an authentication/authorization guard that runs
-before any route in this module is dispatched. See `shiso/auth/guards'
-for the recognized specs (e.g. (:require :staff))."
+before the controller of each route in this module. A URL spec's own :guard
+replaces it for that route: :GUARD (:require :login) names another guard, and
+:GUARD NIL removes it. A request that no route matches runs no guard, so it
+reaches the next module. See `shiso/auth/guards' for the recognized specs
+(e.g. (:require :staff)).
+
+The module's static/ and locale/ directories are those beside the file that
+defines it. A program that runs where they don't exist looks for the same
+paths, relative to the project's root, under the current directory.
+
+  (define-module staff
+    (:guard (:require :staff))
+    (:urls (:GET \"/\" 'index \"index\")
+           (:GET \"/help\" 'help \"help\" :guard nil)))"
   (let* ((module-keyword (intern (string-upcase (symbol-name name)) :keyword))
          (urls (cdr (assoc :urls options)))
          (guard (cadr (assoc :guard options)))
@@ -386,12 +469,18 @@ for the recognized specs (e.g. (:require :staff))."
          (locale-dir (when module-dir
                        (merge-pathnames "locale/" module-dir)))
          (locale-root (when (and locale-dir (uiop:directory-exists-p locale-dir))
-                        (namestring locale-dir))))
+                        (namestring locale-dir)))
+         (static-relative (when static-root
+                            (module-relative-directory module-dir name "static/")))
+         (locale-relative (when locale-root
+                            (module-relative-directory module-dir name "locale/"))))
     `(progn
        (let ((,module-routes-var (make-instance 'routes :mapper (myway:make-mapper))))
          ,@(loop for url-spec in urls
                  append
-                 (destructuring-bind (method path controller route-name) url-spec
+                 (destructuring-bind (method path controller route-name
+                                      &key (guard :inherit))
+                     url-spec
                    (let* ((controller-symbol (to-symbol-form controller))
                           (methods (if (listp method) method (list method))))
                      (loop for m in methods
@@ -399,7 +488,9 @@ for the recognized specs (e.g. (:require :staff))."
                                       :controller ,controller-symbol
                                       :name ,route-name
                                       :routes ,module-routes-var
-                                      :module ,(string-downcase (symbol-name name)))))))
+                                      :module ,(string-downcase (symbol-name name))
+                                      ,@(unless (eq guard :inherit)
+                                          `(:guard ',guard)))))))
          (modules:register-module ,module-keyword
                           (make-instance 'modules:module
                                          :routes ,module-routes-var
@@ -408,6 +499,8 @@ for the recognized specs (e.g. (:require :staff))."
                                          :prefix (modules:registered-prefix ,module-keyword)
                                          :static-root ,static-root
                                          :locale-root ,locale-root
+                                         :static-relative ,static-relative
+                                         :locale-relative ,locale-relative
                                          :guard ',guard)))
        ',name)))
 
@@ -461,14 +554,13 @@ the project's static/ directory and per-module static/ directories."
       (defparameter ,app-var
        (let ((app
        (lack:builder
-        ;; Multi-root static middleware: project static/ + module static/ dirs
-        ,@(when static-root
-            `((lambda (app)
-                (shiso/static:make-static-middleware
-                 app
-                 :path "/static/"
-                 :project-root ,(pathname static-root)
-                 :module-roots (shiso/static:module-static-roots)))))
+        ;; Multi-root static middleware: project static/ + module static/ dirs,
+        ;; both found when a request arrives.
+        (lambda (app)
+          (shiso/static:make-static-middleware
+           app
+           :path "/static/"
+           :project-root ,(and static-root (pathname static-root))))
         ;; Canonical paths have no trailing slash (except "/"). 301 first
         ;; so mounts and routes never see slash-terminated path-info.
         #'shiso/routing:strip-trailing-slash-middleware
@@ -485,7 +577,7 @@ the project's static/ directory and per-module static/ directories."
         ;; with another method (modules collect those on a miss), else 404.
         ;; Signalled for shiso/errors' middleware to render.
         (lambda (env)
-          (shiso/routing::not-handled
+          (shiso/routing:not-handled
            env
            ',(loop for (prefix mod-name) in modules
                    collect (cons prefix
@@ -587,10 +679,9 @@ rule matcher directly: MYWAY:DISPATCH would call the controller."
 request meets them: static files, the trailing-slash redirect, then each
 mounted module's routes."
   (append
-   (when shiso/static:*project-static-root*
-     (list (list :pattern "/static/…" :methods '(:get :head)
-                 :name (format nil "static files: ~A and module static/ dirs"
-                               shiso/static:*project-static-root*))))
+   (list (list :pattern "/static/…" :methods '(:get :head)
+               :name (format nil "static files: ~A and module static/ dirs"
+                             (shiso/static:project-static-root))))
    (list (list :pattern "…/ → 301 without the slash" :methods '(:any)
                :name "trailing slash"))
    (loop for (prefix . module-name) in mounts

@@ -78,11 +78,6 @@ Never interns MODEL-NAME-STR."
                    :for label := (string-capitalize name)
                    :collect (ah:</> (li :class "admin-model-link" (a :href href label))))))))
 
-#+nil
-(reg:all-registered-admins)
-#+nil
-(mito:select-dao "book")
-
 (defun model-instance-list (model-name-str)
   "Render a table of all instances of a model."
   (with-admin-model (model-name-str) (:model-name model-name :config config :model-class model-class)

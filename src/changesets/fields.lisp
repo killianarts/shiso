@@ -107,13 +107,12 @@ true, except for a :BOOLEAN field."
 ;;; ----------------------------------------------------------------------
 ;;; Widgets.
 
-(defvar *widget-types* (make-hash-table :test 'eq)
-  "Maps a widget keyword to the field type it implies for a model field.")
-
-(defun register-widget-type (widget type)
-  "Make model fields declared with :WIDGET use the changeset field TYPE.
-Pair it with a CAST-FIELD-VALUE method when TYPE is your own."
-  (setf (gethash widget *widget-types*) type))
+(internal:define-registry
+  :var *widget-types*
+  :documentation "Maps a widget keyword to the field type it implies for a model field."
+  :register-fn (register-widget-type
+                "Make model fields declared with :WIDGET use the changeset field TYPE.
+Pair it with a CAST-FIELD-VALUE method when TYPE is your own."))
 
 (defun widget-type (widget)
   "The field type registered for WIDGET, or NIL."

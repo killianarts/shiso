@@ -22,13 +22,85 @@
    #:exact-number
    #:format-decimal
    ;; Logging
-   #:write-log))
+   #:write-log
+   ;; Registries
+   #:define-registry
+   ;; Directories
+   #:resolve-existing-directory))
 
 (in-package #:shiso/internal)
 
 ;;;; Small internal utilities shared across Shiso's subsystems. Loaded first so
 ;;;; early modules (settings, static, errors, timing, mail) can call them
 ;;;; without circular dependencies or copy-pasted helpers.
+
+;;; Registries ----------------------------------------------------------------
+
+(defmacro define-registry (&key var (test 'eq) parameter initial-contents
+                             key-normalizer documentation
+                             register-fn find-fn remove-fn list-fn
+                             not-found-message)
+  "Define VAR, a hash table with TEST, and the functions that use it.
+
+VAR is defined with DEFVAR, or with DEFPARAMETER when PARAMETER is true.
+INITIAL-CONTENTS is a form that returns an alist of (key . value) to start
+with. KEY-NORMALIZER, a function name, is applied to the key that each
+generated function receives.
+
+REGISTER-FN, FIND-FN, REMOVE-FN and LIST-FN each name a function to define:
+NAME or (NAME DOCSTRING). Omit one to define no such function.
+
+  REGISTER-FN (key value)  stores VALUE under KEY and returns VALUE.
+  FIND-FN     (key)        returns the value, or NIL. With NOT-FOUND-MESSAGE,
+                           a format control that receives KEY, it signals an
+                           error instead of returning NIL.
+  REMOVE-FN   (key)        removes KEY and returns true if it was there.
+  LIST-FN     ()           returns the keys."
+  (flet ((fn-name (spec) (if (consp spec) (first spec) spec))
+         (fn-doc (spec) (when (consp spec) (list (second spec))))
+         (key-form (form) (if key-normalizer `(,key-normalizer ,form) form)))
+    `(progn
+       (,(if parameter 'defparameter 'defvar) ,var
+         ,(if initial-contents
+              `(let ((table (make-hash-table :test ',test)))
+                 (loop for (key . value) in ,initial-contents
+                       do (setf (gethash key table) value))
+                 table)
+              `(make-hash-table :test ',test))
+         ,@(when documentation (list documentation)))
+       ,@(when register-fn
+           `((defun ,(fn-name register-fn) (name value)
+               ,@(fn-doc register-fn)
+               (setf (gethash ,(key-form 'name) ,var) value))))
+       ,@(when find-fn
+           `((defun ,(fn-name find-fn) (name)
+               ,@(fn-doc find-fn)
+               ,(if not-found-message
+                    `(or (gethash ,(key-form 'name) ,var)
+                         (error ,not-found-message name))
+                    `(values (gethash ,(key-form 'name) ,var))))))
+       ,@(when remove-fn
+           `((defun ,(fn-name remove-fn) (name)
+               ,@(fn-doc remove-fn)
+               (remhash ,(key-form 'name) ,var))))
+       ,@(when list-fn
+           `((defun ,(fn-name list-fn) ()
+               ,@(fn-doc list-fn)
+               (loop for key being the hash-keys of ,var collect key)))))))
+
+;;; Directories ---------------------------------------------------------------
+
+(defun resolve-existing-directory (baked &optional relative)
+  "The directory BAKED, a path recorded when the program was compiled, if it
+exists. Otherwise RELATIVE under the current directory, if that exists, as on a
+machine the program was copied to. Otherwise NIL."
+  (flet ((existing (directory)
+           (and directory
+                (uiop:directory-exists-p directory)
+                (uiop:ensure-directory-pathname directory))))
+    (or (existing baked)
+        (and relative
+             (existing (merge-pathnames relative (uiop:getcwd)))))))
 
 ;;; Plists --------------------------------------------------------------------
 

@@ -27,6 +27,8 @@
                 #:authenticate)
   (:import-from #:shiso/auth/guards
                 #:check-guard
+                #:with-guard
+                #:guard-controller
                 #:require-login
                 #:require-staff
                 #:login-required
@@ -68,6 +70,8 @@
    #:authenticate
    ;; Guards
    #:check-guard
+   #:with-guard
+   #:guard-controller
    #:require-login
    #:require-staff
    #:login-required

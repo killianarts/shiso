@@ -171,7 +171,8 @@
                  (:file "errors")
                  (:file "timing")
                  (:file "mail")
-                 (:file "mail-queue"))))
+                 (:file "mail-queue")
+                 (:file "management"))))
   :perform (test-op (o s)
                     (dolist (pkg '(:shiso/t/routes
                                    :shiso/t/modules
@@ -188,6 +189,7 @@
                                    :shiso/t/errors
                                    :shiso/t/timing
                                    :shiso/t/mail
-                                   :shiso/t/mail-queue))
+                                   :shiso/t/mail-queue
+                                   :shiso/t/management))
                       (uiop:symbol-call :lisp-unit2 :run-tests :package pkg))))
 

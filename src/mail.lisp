@@ -344,25 +344,25 @@ OUTBOX."))
 
 ;;; Sending
 
-(defvar *backend-classes* '((:smtp . smtp-mail-backend)
-                             (:console . console-mail-backend)
-                             (:file . file-mail-backend)
-                             (:memory . memory-mail-backend))
-  "Each :email/backend value, and the class of its backend.")
+(internal:define-registry
+  :var *backend-classes*
+  :initial-contents '((:smtp . smtp-mail-backend)
+                      (:console . console-mail-backend)
+                      (:file . file-mail-backend)
+                      (:memory . memory-mail-backend))
+  :documentation "Each :email/backend value, and the class of its backend."
+  :find-fn mail-backend-class)
 
 (defun register-mail-backend (name class-name)
   "Make NAME, a value of :email/backend, mean a backend of CLASS-NAME."
-  (let ((entry (assoc name *backend-classes*)))
-    (if entry
-        (setf (cdr entry) class-name)
-        (push (cons name class-name) *backend-classes*)))
+  (setf (gethash name *backend-classes*) class-name)
   name)
 
 (defun current-mail-backend ()
   "*MAIL-BACKEND* if set; otherwise the backend :email/backend names."
   (or *mail-backend*
       (let ((name (settei:setting :email/backend)))
-        (make-instance (or (cdr (assoc name *backend-classes*))
+        (make-instance (or (mail-backend-class name)
                            (error "No email backend is registered for ~s." name))))))
 
 (defun log-refused (refused)

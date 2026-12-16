@@ -1,6 +1,7 @@
 (defpackage #:shiso/admin/registry
   (:use #:cl)
-  (:local-nicknames (#:models #:shiso/models))
+  (:local-nicknames (#:models #:shiso/models)
+                    (#:internal #:shiso/internal))
   (:export
    #:admin-config
    #:admin-model-name
@@ -36,8 +37,12 @@
    ;; The name of a DEFINE-CHANGESET to use for the add and edit forms.
    (changeset    :initarg :changeset    :reader admin-changeset    :initform nil)))
 
-(defparameter *admin-registry* (make-hash-table :test 'eq)
-  "Maps model name symbols to admin-config instances.")
+(internal:define-registry
+  :var *admin-registry*
+  :parameter t
+  :documentation "Maps model name symbols to admin-config instances."
+  :list-fn (all-registered-admins
+            "Return a list of all registered admin model names as strings."))
 
 (defun resolve-admin-name (name)
   "Resolve NAME (symbol or string) to the canonical model name symbol.
@@ -68,17 +73,6 @@ changeset chooses the fields, so declare them in its (:model ...) option."
   (let ((canonical (resolve-admin-name model-name)))
     (or (gethash canonical *admin-registry*)
         (error "No admin registered for model ~A" model-name))))
-
-#+nil
-(get-admin 'book)
-
-(defun all-registered-admins ()
-  "Return a list of all registered admin model names as strings."
-  (loop :for name :being :the :hash-keys :of *admin-registry* :collect name))
-
-#+nil
-(all-registered-admins)
-                                        ; => (ARTICLES/MODELS::ARTICLE)
 
 (defmacro define-admin (model-name &body options)
   "Register a model for admin with customization options.

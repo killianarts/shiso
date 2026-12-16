@@ -78,8 +78,13 @@ universal time or NIL."))
 
 ;;; The registry
 
-(defvar *sitemap-registry* (make-hash-table :test 'equal)
-  "The sitemap's sections, keyed by name, a lowercase string.")
+(shiso/internal:define-registry
+  :var *sitemap-registry*
+  :test equal
+  :key-normalizer section-name
+  :documentation "The sitemap's sections, keyed by name, a lowercase string."
+  :find-fn (find-sitemap "The section named NAME, a string or symbol, or NIL.")
+  :remove-fn (remove-sitemap "Take the section named NAME out of the sitemap."))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun section-name (name)
@@ -100,14 +105,6 @@ keeps its place in the index. Returns SITEMAP."
               (sitemap-order old)
               (1+ (reduce #'max (all-sitemaps) :key #'sitemap-order :initial-value 0))))
     (setf (gethash (sitemap-name sitemap) *sitemap-registry*) sitemap)))
-
-(defun find-sitemap (name)
-  "The section named NAME, a string or symbol, or NIL."
-  (values (gethash (section-name name) *sitemap-registry*)))
-
-(defun remove-sitemap (name)
-  "Take the section named NAME out of the sitemap."
-  (remhash (section-name name) *sitemap-registry*))
 
 (defun list-sitemaps ()
   "Every section, in the order they were first registered."

@@ -351,3 +351,19 @@
                     (princ-to-string condition))
       (assert-false (shiso/models:get-model-name "rejected-model")))))
 
+(define-test custom-field-type-derives-its-initarg ()
+  (let ((shiso/models:*field-types* (make-hash-table :test 'eq)))
+    (eval '(shiso:define-field-type :money (name &key)
+             (list :col-type :integer)))
+    (assert-eq :price
+               (getf (rest (shiso:expand-field-type '(price :field-type :money)))
+                     :initarg))
+    (assert-eq :amount
+               (getf (rest (shiso:expand-field-type
+                            '(price :field-type :money :initarg :amount)))
+                     :initarg)
+               "An explicit :initarg wins")
+    (assert-eq :price
+               (getf (rest (shiso:expand-field-type
+                            '(price :field-type (or :money :null))))
+                     :initarg))))

@@ -12,10 +12,10 @@ not mutated per request.")
       p)))
 
 (defun module-locale-roots ()
-  "Locale directories recorded on registered modules."
+  "The locale/ directories of the registered modules."
   (loop :for module :being :the :hash-values :of modules:*module-registry*
-        :for root := (modules:module-locale-root module)
-        :when (and root (uiop:directory-exists-p root))
+        :for root := (modules:effective-module-locale-root module)
+        :when root
           :collect root))
 
 (defun merge-localisation-tables (base overlay)

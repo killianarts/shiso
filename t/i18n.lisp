@@ -183,3 +183,21 @@ items = { $count ->
       (i18n:with-locale :ja-jp
         (assert-equal "このフィールドは必須です。"
                       (shiso/validators:not-blank nil))))))
+
+(define-test module-catalogs-follow-the-program ()
+  (with-fresh-i18n
+    (th:with-isolated-registries (:modules)
+      (with-temp-locale-root (dir)
+        (shiso:register-module
+         :deployed
+         (make-instance 'shiso:module
+                        :locale-root (namestring (merge-pathnames "gone/locale/" dir))
+                        :locale-relative "src/modules/deployed/locale/"))
+        (write-ftl (merge-pathnames "src/modules/deployed/locale/" dir)
+                   "en-US" "app.ftl" "deployed-hello = Hello from the server
+")
+        (uiop:with-current-directory (dir)
+          (i18n:load-localisations :default-locale :en-us))
+        (assert-equal "Hello from the server"
+                      (i18n:translate "deployed-hello"))))))
+

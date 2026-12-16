@@ -346,3 +346,54 @@ of BODY. Lets us exercise signup-changeset's :clean without a DB."
     (assert-error 'error (setf (shiso:session-value :color) "blue"))
     ;; Does nothing, and signals nothing.
     (shiso:delete-session)))
+
+;;; ----------------------------------------------------------------------
+;;; WITH-GUARD and GUARD-CONTROLLER.
+
+(defclass guard-user (mock-user) ())
+
+(defmacro with-current-user ((user) &body body)
+  "Run BODY in a request by USER, or an anonymous one when USER is NIL."
+  `(let ((current ,user))
+     (th:with-stubbed-functions
+         ((shiso/auth/session:current-user-from-env
+           (lambda (env) (declare (ignore env)) current)))
+       (with-request-env ((session-env))
+         ,@body))))
+
+(defun staff-name-p (user)
+  (and user (mock-user-staffp user)))
+
+(defun outcome (result)
+  "What a guarded call did: its value, or the status that rejected it."
+  (if (consp result) (first result) result))
+
+(defun guarded-outcomes (user)
+  "What each kind of guard does with USER."
+  (with-current-user (user)
+    (list (outcome (shiso:with-guard (:require :login) :ran))
+          (outcome (shiso:with-guard (:require :staff) :ran))
+          (outcome (shiso:with-guard (:require :anonymous) :ran))
+          (outcome (shiso:with-guard (:require (:predicate staff-name-p)) :ran)))))
+
+(defun controller-outcomes (user)
+  (with-current-user (user)
+    (loop for spec in '((:require :login)
+                        (:require :staff)
+                        (:require :anonymous)
+                        (:require (:predicate staff-name-p)))
+          collect (outcome (funcall (shiso:guard-controller spec #'identity) :ran)))))
+
+(define-test with-guard-and-guard-controller-enforce-each-spec ()
+  (loop for (user expected) in (list (list nil '(302 302 :ran 403))
+                                     (list (make-mock-user) '(:ran 403 302 403))
+                                     (list (make-mock-user :staffp t) '(:ran :ran 302 :ran)))
+        do (assert-equal expected (guarded-outcomes user))
+           (assert-equal expected (controller-outcomes user))))
+
+(define-test guard-shorthands-use-their-specs ()
+  (with-current-user ((make-mock-user))
+    (assert-eq :ran (shiso:login-required :ran))
+    (assert-eql 403 (outcome (shiso:staff-required :ran)))
+    (assert-eq :ran (funcall (shiso:require-login (lambda () :ran))))
+    (assert-eql 403 (outcome (funcall (shiso:require-staff (lambda () :ran)))))))

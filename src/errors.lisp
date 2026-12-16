@@ -192,10 +192,13 @@ page or the debugger. Add methods for conditions your application expects:
 
 ;;; The registry
 
-(defvar *error-pages* (make-hash-table :test 'eql)
-  "Keys: an integer status, :4XX, :5XX or T. Values: functions of the
+(internal:define-registry
+  :var *error-pages*
+  :test eql
+  :documentation "Keys: an integer status, :4XX, :5XX or T. Values: functions of the
 condition returning an HTML string, an almighty-html node, or a full Clack
-response list.")
+response list."
+  :remove-fn remove-error-page)
 
 (defmacro define-error-page (key (condition-var) &body body)
   "Define the page for KEY: a status like 404, :4XX or :5XX for a class, or T
@@ -210,9 +213,6 @@ so re-evaluating the form takes effect at once."
              (declare (ignorable ,condition-var))
              ,@body))
      ',key))
-
-(defun remove-error-page (key)
-  (remhash key *error-pages*))
 
 (defun find-error-page (status)
   "Exact status, then its class (:4XX or :5XX), then T, then the default."

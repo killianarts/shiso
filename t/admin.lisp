@@ -151,6 +151,21 @@ treats the request as authenticated. Pair with `with-fake-staff'."
                          (getf (second response) :location))
                  "Redirect should target /login")))
 
+(defclass fake-plain-user () ())
+(defmethod shiso/auth/user:user-is-staff ((u fake-plain-user)) nil)
+(defmethod shiso/auth/user:user-is-active ((u fake-plain-user)) t)
+
+(define-test admin-forbids-a-user-who-is-not-staff ()
+  (th:with-stubbed-functions
+      ((shiso/auth/user:find-user-by-id
+        (lambda (id)
+          (declare (ignore id))
+          (make-instance 'fake-plain-user))))
+    (let ((module (shiso:get-module :shiso-admin)))
+      (loop for path in '("/" "/book" "/book/1")
+            do (assert-eql 403 (first (lack/component:call module (make-staff-env path)))
+                           path)))))
+
 (define-test admin-rejects-unregistered-or-unknown-models-with-404 ()
   (with-fresh-registries
     (eval '(shiso/models:define-model unadministered-secret

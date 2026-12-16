@@ -123,6 +123,12 @@ key itself is left in the plist so that extract-metadata picks it up."
           (cons name p))
         slot-def)))
 
+(defun default-initarg (name options)
+  "OPTIONS, the slot options of NAME, with :initarg added unless they have one."
+  (if (eq (getf options :initarg 'absent) 'absent)
+      (list* :initarg (intern (symbol-name name) :keyword) options)
+      options))
+
 (defun expand-field-type (slot-def)
   "If SLOT-DEF has :field-type, expand it using the registered expander.
 The expander receives the slot name as first positional arg plus consumed
@@ -173,7 +179,7 @@ Raw slots (no :field-type, no :foreign-key) pass through unchanged."
                               append (list key val)))
                     (defaults (apply expander name expander-args))
                     (merged (merge-field-options defaults plist consumed-keys)))
-               (cons name merged)))))))))
+               (cons name (default-initarg name merged))))))))))
 
 ;;; ---------------------------------------------------------------
 ;;; Built-in field types
@@ -181,55 +187,44 @@ Raw slots (no :field-type, no :foreign-key) pass through unchanged."
 
 (define-field-type :char (name &key max-length)
   (list :col-type `(:varchar ,max-length)
-        :initarg (intern (symbol-name name) :keyword)
         :validators `((validators:max-length ,max-length))))
 
 (define-field-type :text (name &key)
   (list :col-type :text
-        :initarg (intern (symbol-name name) :keyword)
         :widget :textarea))
 
 (define-field-type :integer (name &key)
-  (list :col-type :integer
-        :initarg (intern (symbol-name name) :keyword)))
+  (list :col-type :integer))
 
 (define-field-type :boolean (name &key)
   (list :col-type :boolean
-        :initarg (intern (symbol-name name) :keyword)
         :widget :checkbox))
 
 (define-field-type :choice (name &key)
-  (list :col-type '(:varchar 50)
-        :initarg (intern (symbol-name name) :keyword)))
+  (list :col-type '(:varchar 50)))
 
 (define-field-type :email (name &key)
   (list :col-type '(:varchar 254)
-        :initarg (intern (symbol-name name) :keyword)
         :validators '(validators:valid-email)
         :widget :email))
 
 (define-field-type :slug (name &key)
   (list :col-type '(:varchar 200)
-        :initarg (intern (symbol-name name) :keyword)
         :validators '((validators:matches-pattern "^[a-z0-9-]+$"))))
 
 (define-field-type :url (name &key)
   (list :col-type '(:varchar 2000)
-        :initarg (intern (symbol-name name) :keyword)
         :validators '((validators:matches-pattern "^https?://"))
         :widget :url))
 
 (define-field-type :datetime (name &key)
   (list :col-type :timestamptz
-        :initarg (intern (symbol-name name) :keyword)
         :widget :datetime-local))
 
 (define-field-type :date (name &key)
   (list :col-type :date
-        :initarg (intern (symbol-name name) :keyword)
         :widget :date))
 
 (define-field-type :decimal (name &key precision scale)
   ;; SXQL takes the arguments as one list: (:numeric (8 2)).
-  (list :col-type `(:numeric (,precision ,scale))
-        :initarg (intern (symbol-name name) :keyword)))
+  (list :col-type `(:numeric (,precision ,scale))))

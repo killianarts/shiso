@@ -1,11 +1,14 @@
 (defpackage #:shiso/modules
   (:use #:cl)
+  (:local-nicknames (#:internal #:shiso/internal))
   (:export
    #:module
    #:module-routes
    #:module-prefix
    #:module-static-root
    #:module-locale-root
+   #:effective-module-static-root
+   #:effective-module-locale-root
    #:module-guard
    #:*module-registry*
    #:register-module
@@ -21,22 +24,33 @@
    (prefix :initarg :prefix :accessor module-prefix :initform "")
    (static-root :initarg :static-root :accessor module-static-root :initform nil)
    (locale-root :initarg :locale-root :accessor module-locale-root :initform nil)
+   ;; The same directories relative to the project's root, for a program that
+   ;; runs where the ones above don't exist.
+   (static-relative :initarg :static-relative :reader module-static-relative :initform nil)
+   (locale-relative :initarg :locale-relative :reader module-locale-relative :initform nil)
    (guard :initarg :guard :accessor module-guard :initform nil)))
 
-(defvar *module-registry* (make-hash-table :test 'eq)
-  "Global registry of defined modules, keyed by module name (keyword).")
+(defun effective-module-static-root (module)
+  "MODULE's static/ directory on this machine, or NIL."
+  (internal:resolve-existing-directory (module-static-root module)
+                                       (module-static-relative module)))
+
+(defun effective-module-locale-root (module)
+  "MODULE's locale/ directory on this machine, or NIL."
+  (internal:resolve-existing-directory (module-locale-root module)
+                                       (module-locale-relative module)))
+
+(internal:define-registry
+  :var *module-registry*
+  :documentation "Global registry of defined modules, keyed by module name (keyword)."
+  :register-fn register-module
+  :find-fn get-module
+  :not-found-message "Module ~A is not registered.")
 
 (defvar *request-module-prefixes* nil
   "Alist of (module-keyword . prefix) bound dynamically per request by mount
 middleware so concurrent requests to a module mounted at multiple prefixes
 never race on its shared MODULE-PREFIX slot.")
-
-(defun register-module (name module)
-  (setf (gethash name *module-registry*) module))
-
-(defun get-module (name)
-  (or (gethash name *module-registry*)
-      (error "Module ~A is not registered." name)))
 
 (defun registered-prefix (name)
   "The mount prefix of the module registered as NAME, or \"\" when none is.
