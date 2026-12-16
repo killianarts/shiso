@@ -1,19 +1,13 @@
 (defpackage #:shiso/t/models
-  (:use #:cl #:lisp-unit2))
+  (:use #:cl #:lisp-unit2)
+  (:local-nicknames (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/models)
 
-(defun fresh-registry ()
-  "Clear the model registry for a clean test."
-  (clrhash shiso/models:*model-registry*))
-
 (defmacro with-fresh-registry (&body body)
   "Execute BODY with an empty model registry, restoring it afterward."
-  (let ((saved (gensym "SAVED")))
-    `(let ((,saved (alexandria:copy-hash-table shiso/models:*model-registry*)))
-       (fresh-registry)
-       (unwind-protect (progn ,@body)
-         (setf shiso/models:*model-registry* ,saved)))))
+  `(th:with-isolated-registries (:models)
+     ,@body))
 
 (define-test define-model-expands-to-progn ()
   (let ((expansion (macroexpand-1
@@ -224,3 +218,152 @@
     (let ((field (shiso/models:model-field 'edit-test 'title)))
       (assert-true (shiso/models:field-editablep field)
                    "editablep should default to t"))))
+
+(define-test field-type-preserves-default-nil-and-nil-overrides ()
+  (with-fresh-registry
+    (let ((expanded (shiso/models:expand-field-type
+                     '(is-staff :field-type :boolean :default nil :widget nil))))
+      (assert-true (member :initform (cdr expanded))
+                   ":default nil must translate to :initform nil")
+      (assert-false (getf (cdr expanded) :initform))
+      (assert-false (getf (cdr expanded) :widget)
+                    "Explicit :widget nil must override field-type default"))
+    (eval '(shiso/models:define-model nil-default-test
+             ((flag :field-type :boolean :default nil))))
+    (let ((instance (make-instance 'nil-default-test)))
+      (assert-true (slot-boundp instance 'flag)
+                   ":default nil slot should be bound on make-instance")
+      (assert-false (slot-value instance 'flag)))))
+
+;;; ----------------------------------------------------------------------
+;;; Contradictions.
+
+(shiso:define-validator natural-check (value)
+  :type (integer 0 *)
+  (plusp (1+ value)))
+
+(shiso:define-validator odd-check (value)
+  :type (satisfies oddp)
+  (integerp value))
+
+(defun untyped-check (value)
+  (declare (ignore value))
+  nil)
+
+(defvar *too-long* 50)
+
+(defun define-checked-model (slot)
+  "Define a model with the one SLOT in a fresh registry."
+  (with-fresh-registry
+    (let ((name (intern (symbol-name (gensym "CHECKED-")) :shiso/t/models)))
+      (eval `(shiso:define-model ,name (,slot)))
+      name)))
+
+(defmacro assert-contradiction (slot)
+  `(assert-error 'shiso/validators:validator-contradiction
+                 (define-checked-model ',slot)))
+
+(defmacro assert-accepted (slot)
+  `(assert-true (define-checked-model ',slot)))
+
+(define-test model-rejects-lengths-over-the-column ()
+  (assert-contradiction
+   (title :col-type (:varchar 40) :validators ((shiso:max-length 50))))
+  (assert-contradiction
+   (title :col-type (:varchar 40) :validators ((shiso:min-length 50))))
+  (assert-contradiction
+   (title :col-type (or (:varchar 40) :null)
+          :validators ((shiso:max-length 50))))
+  (assert-contradiction
+   (title :col-type (or (:varchar 40) :null)
+          :validators ((shiso:min-length 50))))
+  (assert-contradiction
+   (title :field-type :char :max-length 40
+          :validators ((shiso:max-length 50 :message "Fifty at most."))))
+  (assert-contradiction
+   (title :col-type (:varchar 40) :validators ((shiso:max-length *too-long*))))
+  (assert-accepted
+   (title :field-type :char :max-length 40
+          :validators ((shiso:max-length 5 :message "Five at most."))))
+  (assert-accepted
+   (title :col-type (:varchar 40)
+          :validators ((shiso:max-length 40) (shiso:min-length 40)))))
+
+(define-test model-rejects-unsatisfiable-bounds ()
+  (assert-contradiction
+   (body :col-type :text
+         :validators ((shiso:min-length 10) (shiso:max-length 5))))
+  (assert-contradiction
+   (age :col-type :integer
+        :validators ((shiso:min-value 10) (shiso:max-value 5))))
+  (assert-accepted
+   (body :col-type :text
+         :validators ((shiso:min-length 5) (shiso:max-length 5))))
+  (assert-accepted
+   (age :col-type :integer
+        :validators ((shiso:min-value 5) (shiso:max-value 5)))))
+
+(define-test model-rejects-validators-of-another-type ()
+  (assert-contradiction
+   (title :col-type (:varchar 40) :validators ((shiso:min-value 5))))
+  (assert-contradiction
+   (age :col-type :integer :validators ((shiso:max-length 10))))
+  (assert-contradiction
+   (age :col-type (or :integer :null) :validators ((shiso:max-length 10))))
+  (assert-contradiction
+   (born :field-type :date :validators (shiso:valid-email)))
+  (assert-contradiction
+   (price :field-type :decimal :precision 8 :scale 2
+          :validators ((shiso:max-length 5))))
+  (assert-contradiction
+   (ratio :col-type :double-precision
+          :validators ((shiso:matches-pattern "^1")))))
+
+(define-test model-accepts-validators-that-may-apply ()
+  (assert-accepted (age :col-type :integer :validators ((shiso:min-value 0))))
+  (assert-accepted (age :col-type :integer :validators (natural-check odd-check)))
+  (assert-accepted (age :col-type :integer
+                        :validators (untyped-check not-yet-defined-check)))
+  (assert-accepted (born :field-type :date
+                         :validators (shiso:not-blank untyped-check)))
+  (assert-accepted (size :field-type :choice :choices ((1 "One") (2 "Two"))
+                         :validators ((shiso:min-value 1))))
+  (assert-accepted (price :col-type (:numeric (8 2))
+                          :validators ((shiso:min-value 0))))
+  (assert-accepted (price :col-type (:numeric (8 2))
+                          :validators ((shiso:min-value 0.1)
+                                       (shiso:max-value 1/10))))
+  (assert-accepted (key :col-type :uuid :validators ((shiso:min-value 0))))
+  (assert-accepted (tags :col-type :text :widget :tag-list
+                         :validators ((shiso:min-value 0)))))
+
+(define-test rejected-model-is-not-registered ()
+  (with-fresh-registry
+    (let ((condition
+            (handler-case
+                (eval '(shiso:define-model rejected-model
+                        ((title :col-type (:varchar 40)
+                                :validators ((shiso:max-length 50
+                                              :message "No."))))))
+              (shiso/validators:validator-contradiction (c) c))))
+      (assert-equal (format nil "Field title of model rejected-model: ~
+(max-length 50) is over the column's limit of 40 characters.")
+                    (princ-to-string condition))
+      (assert-false (shiso/models:get-model-name "rejected-model")))))
+
+(define-test custom-field-type-derives-its-initarg ()
+  (let ((shiso/models:*field-types* (make-hash-table :test 'eq)))
+    (eval '(shiso:define-field-type :money (name &key)
+             (list :col-type :integer)))
+    (assert-eq :price
+               (getf (rest (shiso:expand-field-type '(price :field-type :money)))
+                     :initarg))
+    (assert-eq :amount
+               (getf (rest (shiso:expand-field-type
+                            '(price :field-type :money :initarg :amount)))
+                     :initarg)
+               "An explicit :initarg wins")
+    (assert-eq :price
+               (getf (rest (shiso:expand-field-type
+                            '(price :field-type (or :money :null))))
+                     :initarg))))

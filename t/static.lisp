@@ -1,43 +1,20 @@
 (defpackage #:shiso/t/static
-  (:use #:cl #:lisp-unit2))
+  (:use #:cl #:lisp-unit2)
+  (:local-nicknames (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/static)
 
 (defun write-text (path text)
-  (ensure-directories-exist path)
-  (with-open-file (out path :direction :output
-                            :if-exists :supersede
-                            :if-does-not-exist :create)
-    (write-string text out)))
+  (th:write-text-file path text))
 
 (defmacro with-temp-dir ((var) &body body)
-  `(let* ((,var (uiop:ensure-directory-pathname
-                 (merge-pathnames
-                  (format nil "shiso-static-test-~A/" (get-universal-time))
-                  (uiop:temporary-directory)))))
-     (ensure-directories-exist ,var)
-     (unwind-protect (progn ,@body)
-       (uiop:delete-directory-tree ,var :validate t :if-does-not-exist :ignore))))
+  `(th:with-temp-dir (,var :prefix "shiso-static-test")
+     ,@body))
 
 (defmacro with-clean-static-state (&body body)
   "Isolate manifest specials and the module registry."
-  (let ((saved-manifest (gensym))
-        (saved-path (gensym))
-        (saved-warned (gensym))
-        (saved-modules (gensym)))
-    `(let ((,saved-manifest shiso/static::*static-manifest*)
-           (,saved-path shiso/static::*static-manifest-path*)
-           (,saved-warned shiso/static::*cached-static-warned*)
-           (,saved-modules (alexandria:copy-hash-table shiso:*module-registry*)))
-       (setf shiso/static::*static-manifest* :absent
-             shiso/static::*static-manifest-path* nil
-             shiso/static::*cached-static-warned* (make-hash-table :test #'equal))
-       (clrhash shiso:*module-registry*)
-       (unwind-protect (let ((shiso/static:*project-static-root* nil)) ,@body)
-         (setf shiso/static::*static-manifest* ,saved-manifest
-               shiso/static::*static-manifest-path* ,saved-path
-               shiso/static::*cached-static-warned* ,saved-warned
-               shiso:*module-registry* ,saved-modules)))))
+  `(th:with-isolated-registries (:static :modules)
+     ,@body))
 
 (defun register-test-module (name static-root)
   (let ((mod (make-instance 'shiso:module
@@ -232,11 +209,7 @@
   (let* ((app (apply #'shiso/static:make-static-middleware
                      (lambda (env) (declare (ignore env)) :passed-on)
                      options))
-         (response (funcall app (list :request-method :get
-                                      :request-uri path
-                                      :path-info path
-                                      :query-string ""
-                                      :headers (make-hash-table :test 'equal)))))
+         (response (funcall app (th:make-test-env path))))
     (if (consp response) (first response) response)))
 
 (define-test static-middleware-stays-inside-its-roots ()
@@ -266,3 +239,66 @@
                               "/static/SHISOTEST:SECRET.TXT"
                               "/static/mod/SHISOTEST:SECRET.TXT"))
             (assert-eq :passed-on (status path) path)))))))
+
+;;; A program that runs where it wasn't built ----------------------------------
+
+(define-test static-files-fall-back-to-the-current-directory ()
+  (with-clean-static-state
+    (with-temp-dir (dir)
+      (write-text (merge-pathnames "static/a.txt" dir) "a")
+      (let* ((gone (merge-pathnames "built-here/static/" dir))
+             (shiso/static:*project-static-root* gone))
+        (uiop:with-current-directory (dir)
+          (assert-true (uiop:file-exists-p
+                        (merge-pathnames "a.txt" (shiso/static:project-static-root))))
+          (assert-eql 200 (static-status "/static/a.txt" :project-root gone))
+          (assert-eql 200 (static-status "/static/a.txt")))))))
+
+(define-test applications-serve-static-files-without-a-compiled-root ()
+  (with-clean-static-state
+    (th:with-isolated-registries (:modules)
+      (with-temp-dir (dir)
+        (write-text (merge-pathnames "static/a.txt" dir) "a")
+        ;; Evaluated, not loaded, so there is no source directory to search.
+        ;; The expansion names the application in *PACKAGE*.
+        (let ((*package* (find-package :shiso/t/static)))
+          (eval '(shiso:define-application static-fallback-app () (:modules))))
+        (uiop:with-current-directory (dir)
+          (assert-eql 200 (first (funcall (symbol-value 'static-fallback-app)
+                                          (th:make-test-env "/static/a.txt")))))))))
+
+(define-test collect-static-does-not-copy-a-directory-into-itself ()
+  (with-clean-static-state
+    (with-temp-dir (dir)
+      (let ((static (merge-pathnames "static/" dir)))
+        (write-text (merge-pathnames "a.css" static) "a")
+        (register-test-module :whole static)
+        (let ((*standard-output* (make-broadcast-stream)))
+          (shiso:collect-static :target static))
+        (assert-false (uiop:directory-exists-p
+                       (merge-pathnames "whole/" static)))))))
+
+(define-test module-static-files-follow-the-program ()
+  (with-clean-static-state
+    (th:with-isolated-registries (:modules)
+      (with-temp-dir (dir)
+        (let ((built (merge-pathnames "built/" dir))
+              (deployed (merge-pathnames "deployed/" dir))
+              (source "src/modules/books/routes.lisp"))
+          (write-text (merge-pathnames "app.asd" built) "")
+          ;; A scaffolded module has a system of its own.
+          (write-text (merge-pathnames "src/modules/books/books.asd" built) "")
+          (write-text (merge-pathnames "src/modules/books/static/a.css" built) "a")
+          (write-text (merge-pathnames source built)
+                      "(shiso:define-module books (:urls))")
+          (load (merge-pathnames source built))
+          (write-text (merge-pathnames "src/modules/books/static/a.css" deployed) "a")
+          (uiop:delete-directory-tree built :validate t)
+          (uiop:with-current-directory (deployed)
+            (assert-eql 200 (static-status "/static/books/a.css"))
+            (let ((target (merge-pathnames "collected/" deployed)))
+              (let ((*standard-output* (make-broadcast-stream)))
+                (shiso:collect-static :target target))
+              (assert-true (uiop:file-exists-p
+                            (merge-pathnames "books/a.css" target))))))))))
+

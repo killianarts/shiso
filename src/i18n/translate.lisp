@@ -3,11 +3,6 @@
 (defparameter *warn-missing-translations* nil
   "When true, WARN on a missing catalog entry after fallback.")
 
-(defun plist-without (plist key)
-  (loop :for (k v) :on plist :by #'cddr
-        :unless (eq k key)
-          :collect k :and :collect v))
-
 (defun stringify-id (id)
   (etypecase id
     (string id)
@@ -62,7 +57,7 @@ otherwise ID itself. Never signals for a missing translation."
   (let* ((id (stringify-id id))
          (default (getf args :default))
          (has-default (not (eq (getf args :default :absent) :absent)))
-         (inputs (plist-without args :default))
+         (inputs (internal:plist-remove-key args :default))
          (found (or (resolve-in-locale *locale* id inputs)
                     (unless (eq (canonicalize-locale *locale*)
                                 (canonicalize-locale *fallback-locale*))

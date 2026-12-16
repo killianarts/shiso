@@ -30,6 +30,7 @@ signals an error.
 |---------------------------------------+----------+-------------------------------------------------|
 | =(:list-display FIELD*)=              | working  | Column set in the list view                     |
 | =(:fields FIELD*)=                    | working  | Whitelist of fields on the auto-generated form  |
+| =(:changeset NAME)=                   | working  | Use your own [[file:changesets.org][changeset]] for the forms          |
 | =(:exclude FIELD*)=                   | working  | Hide these from the form                        |
 | =(:per-page N)=                       | planned  | Pagination size                                 |
 | =(:ordering FIELD or -FIELD)=         | planned  | Default sort (=-= prefix = descending)          |
@@ -42,6 +43,25 @@ signals an error.
 =admin-config= struct — but nothing reads them yet. Treat them as
 forward-compatible metadata; lean on =:list-display=, =:fields=, and
 =:exclude= for today.
+
+** Custom changesets
+
+Use =:changeset= to add rules that the model cannot express. The
+changeset must take its fields from the same model. Its =:model= option
+chooses the fields, so combining =:changeset= with =:fields= or
+=:exclude= is an error.
+
+#+begin_src lisp
+(shiso:define-changeset article-admin ()
+  (:model article)
+  (:clean (changeset)
+    (when (equal (shiso:cleaned-value changeset 'title)
+                 (shiso:cleaned-value changeset 'body))
+      (shiso:add-error changeset 'body "Write more than the title."))))
+
+(shiso:define-admin article
+  (:changeset article-admin))
+#+end_src
 
 * Mounted routes
 
@@ -106,19 +126,15 @@ Returns the config or signals an error.
 
 The underlying hash table. Inspectable.
 
-* The middleware re-exports
+* The request helpers
 
-For controllers /inside the admin/ (which use Lack request access
-directly), =shiso/admin= re-exports four helpers from
-=shiso/admin/middleware=:
+=shiso/admin= also exports four helpers from =shiso/utils=. The =shiso=
+package exports the same functions.
 
-| =shiso/admin:http-response=     | Internal HTTP response builder         |
-| =shiso/admin:redirect-response= | Internal redirect builder              |
-| =shiso/admin:post-request-p=    | Internal POST-detection                |
-| =shiso/admin:parse-body-params= | Internal body-param parser             |
-
-These are functionally equivalent to the =shiso= re-exports of the
-same names. The duplication is historical and may collapse.
+| =shiso/admin:http-response=     | Builds a response               |
+| =shiso/admin:redirect-response= | Builds a redirect               |
+| =shiso/admin:post-request-p=    | True for a POST request         |
+| =shiso/admin:parse-body-params= | Parses the request body         |
 
 * See also
 

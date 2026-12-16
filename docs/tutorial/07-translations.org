@@ -110,9 +110,8 @@ The Lisp call does not change.
 * Step 4 — A language switcher
 
 The switcher is a POST form. CSRF is required. Drop this into a
-layout component (the =_csrf_token= hidden field is what
-=shiso:csrf-token-value= returns; =render-form= adds it automatically,
-but a hand-written form must include it):
+layout component. Every hand-written form needs the =_csrf_token=
+hidden field, which holds what =shiso:csrf-token-value= returns:
 
 #+begin_src lisp
 (defun language-switcher ()
@@ -153,7 +152,7 @@ question-question-text = 質問
 question-question-text-help = 見出しに出す文
 #+end_example
 
-The admin column header and the model-form label both use that id.
+The admin column header and the changeset field label both use that id.
 No change to =define-model= syntax.
 
 * What not to do

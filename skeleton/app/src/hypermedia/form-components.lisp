@@ -1,16 +1,16 @@
 ;;;; Form components — THIS FILE IS YOURS.
 ;;;;
 ;;;; Shiso stamped it into your project so that form markup lives in your
-;;;; source tree, not the framework's. Edit `ac-field''s case branches to
-;;;; restyle every form in the app at once; add branches for custom
-;;;; widgets (pair them with `shiso:register-widget-field-class' and a
-;;;; `parse-field-value' method when the widget needs its own coercion).
+;;;; source tree, not the framework's. Edit `control' and `ac-field' to
+;;;; restyle every form in the app at once, and add a branch to `control'
+;;;; for a widget of your own. A widget that needs its own coercion also
+;;;; needs a `shiso:cast-field-value' method.
 ;;;;
 ;;;; The data contract is `shiso:field-context': a plist with
-;;;;   :name-string :label :help-text :value :errors :requiredp
+;;;;   :name-string :label :help-text :value :checkedp :errors :requiredp
 ;;;;   :widget :choices :max-length
 ;;;; Pass one as the :field prop. Children given to `ac-field' replace
-;;;; the control while keeping the label/error chrome:
+;;;; the control while keeping the label and errors:
 ;;;;
 ;;;;   (ac-field :field ctx
 ;;;;     (input :type "text" :name "title" :class "fancy"))
@@ -22,124 +22,98 @@
   (:use #:cl)
   (:local-nicknames (#:ah #:almighty-html)
                     (#:s  #:shiso))
+  (:import-from #:shiso
+                #:ac-csrf-input)
   (:export #:ac-csrf-input
+           #:ac-errors
            #:ac-field
            #:ac-fields))
 
 (in-package #:<% @var application-name %>/hypermedia/form-components)
 
-(ah:define-component ac-csrf-input (&key children)
-  "Hidden `_csrf_token' input for the current session. Include it in every
-hand-written state-changing <form>; without it the CSRF middleware 400s
-the submission. Renders nothing outside a request cycle."
+(ah:define-component ac-errors (&key errors class children)
+  "A list of ERRORS, or nothing when there are none."
   (declare (ignore children))
-  (let ((token (and s:*request* (s:csrf-token-value))))
-    (when token
-      (ah:</> (input :type "hidden" :name "_csrf_token" :value token)))))
+  (when errors
+    (ah:</> (ul :class class
+              (loop :for message :in errors
+                    :collect (ah:</> (li message)))))))
 
-(defun field-value-string (widget value)
-  "Coerce a field value to the string an input's value= should carry."
-  (typecase value
-    (null "")
-    (string value)
-    (local-time:timestamp
-     (if (eq widget :date)
-         (local-time:format-timestring
-          nil value :format '(:year "-" (:month 2) "-" (:day 2)))
-         (local-time:format-timestring
-          nil value :format '(:year "-" (:month 2) "-" (:day 2) "T"
-                              (:hour 2) ":" (:min 2) ":" (:sec 2)))))
-    (t (princ-to-string value))))
-
-(defun select-control (field-name value choices)
-  "A <select> for CHOICES, an alist of (value-symbol . label)."
-  (let ((opts (loop :for (choice-value . choice-label) :in choices
-                    :for val := (string-downcase (symbol-name choice-value))
-                    :for selectedp := (and value
-                                           (string-equal
-                                            val
-                                            (if (keywordp value)
-                                                (symbol-name value)
-                                                (princ-to-string value))))
-                    :collect (if selectedp
-                                 (ah:</> (option :value val :selected t choice-label))
-                                 (ah:</> (option :value val choice-label))))))
-    (ah:</> (select :name field-name :id field-name
-              (ah:</> (option :value "" "---"))
-              opts))))
+(defun control (field)
+  "The form control for FIELD, a `shiso:field-context' plist. Its :value is
+already formatted for HTML, and is empty for a password."
+  (let ((name (getf field :name-string))
+        (value (getf field :value))
+        (widget (getf field :widget))
+        (max-length (getf field :max-length)))
+    (case widget
+      (:textarea
+       (ah:</> (textarea :name name :id name :maxlength max-length value)))
+      (:checkbox
+       (ah:</> (input :type "checkbox" :name name :id name
+                 :checked (getf field :checkedp))))
+      (:select
+       (ah:</> (select :name name :id name
+                 (option :value "" "---")
+                 (loop :for choice :in (getf field :choices)
+                       :collect (ah:</>
+                                 (option :value (getf choice :value)
+                                   :selected (getf choice :selectedp)
+                                   (getf choice :label)))))))
+      (t
+       (ah:</> (input :type (case widget
+                              ((:email :url :number :date :datetime-local
+                                :password :hidden)
+                               (string-downcase (symbol-name widget)))
+                              (t "text"))
+                 :name name :id name
+                 ;; A password is never sent back to the page.
+                 :value (unless (eq widget :password) value)
+                 :maxlength max-length
+                 ;; Without a step, browsers reject a time with seconds, and
+                 ;; a number with a fraction.
+                 :step (cond ((eq widget :datetime-local) "1")
+                             ((and (eq widget :number)
+                                   (eq (getf field :type) :decimal))
+                              "any"))))))))
 
 (ah:define-component ac-field (&key field children)
-  "One form field: chrome (wrapper, label, help text, errors) shared by
-every widget; the control chosen by the case below. FIELD is a
-`shiso:field-context' plist. CHILDREN, when given, replace the control."
-  (let* ((field-name  (getf field :name-string))
-         (label-text  (getf field :label))
-         (help-text   (getf field :help-text))
-         (errors      (getf field :errors))
-         (value       (getf field :value))
-         (widget      (getf field :widget))
-         (row-id      (concatenate 'string "form-row-" field-name))
-         (wrap-class  (if errors "field has-errors" "field"))
-         (error-block (when errors
-                        (ah:</> (ul :class "field-errors"
-                                  (loop :for e :in errors
-                                        :collect (ah:</> (li e)))))))
-         (help-block  (when help-text
-                        (ah:</> (p :class "help-text" help-text))))
-         (control
-           (or children
-               (case widget
-                 (:textarea
-                  (ah:</> (textarea :name field-name :id field-name
-                            (field-value-string widget value))))
-                 (:checkbox
-                  (ah:</> (input :type "checkbox" :name field-name
-                            :id field-name :checked value)))
-                 (:select
-                  (select-control field-name value (getf field :choices)))
-                 (:password
-                  ;; Never echo a submitted password back into the page.
-                  (ah:</> (input :type "password" :name field-name
-                            :id field-name)))
-                 (:hidden
-                  (ah:</> (input :type "hidden" :name field-name
-                            :id field-name
-                            :value (field-value-string widget value))))
-                 ((:email :url :number :date :datetime-local)
-                  (ah:</> (input :type (string-downcase (symbol-name widget))
-                            :name field-name :id field-name
-                            :value (field-value-string widget value))))
-                 (t
-                  (ah:</> (input :type "text" :name field-name
-                            :id field-name
-                            :value (field-value-string widget value))))))))
+  "One form field: the wrapper, label, help text and errors around a control.
+FIELD is a `shiso:field-context' plist. CHILDREN, when given, replace the
+control."
+  (let* ((name (getf field :name-string))
+         (label-text (getf field :label))
+         (help-text (getf field :help-text))
+         (errors (getf field :errors))
+         (widget (getf field :widget))
+         (row-id (concatenate 'string "form-row-" name))
+         (wrap-class (if errors "field has-errors" "field"))
+         (error-block (ah:</> (ac-errors :class "field-errors" :errors errors)))
+         (help-block (when help-text
+                       (ah:</> (p :class "help-text" help-text))))
+         (input (or children (control field))))
     (case widget
-      ;; Hidden fields: no chrome at all (unless children asked for it).
-      (:hidden (if children
-                   (ah:</> (div :class wrap-class :id row-id
-                             control error-block))
-                   control))
-      ;; Checkboxes: label wraps and follows the control.
+      ;; A hidden input has no label, but its errors must still show.
+      (:hidden (ah:</> (<> input error-block)))
+      ;; A checkbox's label wraps the control and follows it.
       (:checkbox
-       (let ((labelled (ah:</> (label control " " label-text))))
-         (ah:</> (div :class wrap-class :id row-id
-                   labelled
-                   help-block
-                   error-block))))
+       (ah:</> (div :class wrap-class :id row-id
+                 (label input " " label-text)
+                 help-block
+                 error-block)))
       (t
-       (let ((label-el (ah:</> (label :for field-name label-text))))
-         (ah:</> (div :class wrap-class :id row-id
-                   label-el
-                   control
-                   help-block
-                   error-block)))))))
+       (ah:</> (div :class wrap-class :id row-id
+                 (label :for name label-text)
+                 input
+                 help-block
+                 error-block))))))
 
-(ah:define-component ac-fields (&key form children)
-  "Every field of FORM (a shiso form object), rendered with `ac-field' in
-declaration order. Compose inside your own <form> tag alongside
-`ac-csrf-input' and a submit button."
+(ah:define-component ac-fields (&key changeset children)
+  "The errors and fields of CHANGESET, in declaration order. Put them inside
+your own <form> with `ac-csrf-input' and a submit button."
   (declare (ignore children))
   (ah:</>
    (<>
-     (loop :for f :in (s:form-fields form)
-           :collect (ac-field :field (s:field-context form f))))))
+     (ac-errors :class "field-errors" :errors (s:non-field-errors changeset))
+     (loop :for field :in (s:changeset-field-contexts changeset)
+           :collect (ac-field :field field)))))

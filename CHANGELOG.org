@@ -13,6 +13,7 @@ highlights; the sections after them list every change.
 Run a Shiso site in production with less risk, in more than one
 language, and send email from it.
 
+- *Security.* Critical security hole fixed. See Fixed below.
 - *Settings.* Configure Shiso and every module in one file with
   =shiso:configure=, and give each machine its own values in its
   environment. A misconfigured server refuses to start and tells you
@@ -41,6 +42,11 @@ language, and send email from it.
   the items in a cart, with =shiso:session-value=.
 - *Search.* Use =shiso:define-sitemap= to create a sitemap, allowing
   search engines to find your pages.
+- *Forms.* Accept only the input you expect, and tell visitors what to
+  fix, while the markup stays yours. Declare a form, or base it on a
+  model, with =shiso:define-changeset=.
+- *Validation.* Write your own checks with =shiso:define-validator=, and
+  word each error to suit its form.
 - *Email.* Send welcome messages, receipts and other email with
   =shiso:send-mail=, without making visitors wait for your mail
   server. Messages wait in a queue that survives restarts, and Shiso
@@ -48,9 +54,45 @@ language, and send email from it.
 - *Speed.* See where each request's time goes, in Lisp, the database
   or the network, so you fix the slow part. Name your own phases with
   =shiso:with-timing=.
+- *Commands.* Run your own maintenance tasks from your application's
+  binary, with =shiso:define-command=.
+- *Access control.* Protect a whole module and still leave one page open,
+  with =:guard= on a route in =shiso:define-module=.
+- *Deployment.* Copy your program to a server and keep each module's
+  styles and translations, as declared by =shiso:define-module=.
 
 ** Added
 
+- Changesets, in =shiso/changesets=, which replace the forms layer:
+  - =define-changeset= declares typed fields, or takes them from a
+    model with =:model=, =:fields= and =:exclude=. You can override
+    fields, add virtual ones and check them together with =:clean=.
+  - =cast=, =validate-changeset= and =save-changeset= cover showing,
+    checking and saving. =save-changeset= writes only the changeset's
+    model fields.
+  - =make-model-changeset= builds a changeset for a model that you
+    learn at run time.
+  - =field-context=, =changeset-field-contexts= and =non-field-errors=
+    give your markup translated, preformatted data. A password is never
+    sent back.
+  - =cast-field-value= and =register-widget-type= add field types.
+  - See the reference "Changesets".
+- =shiso:ac-csrf-input=, the hidden CSRF token input.
+- The built-in validators are exported from =shiso=.
+- =shiso:define-validator= defines a validator, or a validator factory,
+  from a test that returns true for a valid value. It handles the type
+  guard, one-time setup and translated messages. The built-in validators
+  use it.
+- Any validator in a =:validators= list accepts =:message=, such as
+  =(shiso:valid-email :message "Enter your work email.")=.
+- The =:decimal= changeset type, which casts input to an exact rational.
+  Model fields with numeric or floating-point columns use it.
+- =define-model= and changesets signal =validator-contradiction= for
+  validators that can't work: a length over the column size, a minimum
+  over its maximum, or a =:type= that the field never holds.
+- =define-admin= accepts =(:changeset NAME)=, so the add and edit pages
+  run your own checks. The changeset chooses the fields, so you cannot
+  combine it with =:fields= or =:exclude=.
 - Request timing, in =src/timing.lisp=:
   - Every response has a =Server-Timing= header with its time in Lisp.
     In debug mode, requests from your machine also get the database
@@ -213,9 +255,34 @@ language, and send email from it.
   - Shiso builds messages with the new almighty-email library and sends
     them with the new almighty-smtp. Both are MIT-licensed.
   - See the how-to "Send email".
+- =shiso:define-command= defines a management command with its options
+  and arguments bound as variables.
+- =shiso:with-guard= and =shiso:guard-controller= apply any guard spec to
+  a controller.
+- A URL spec in =define-module= accepts =:guard=, to replace or remove
+  the module's guard for that route.
+- =text-response=, =json-response=, =xml-response= and
+  =html-fragment-response= accept =:headers=.
+- A field type that you define no longer needs to return =:initarg=.
 
 ** Fixed
 
+- =min-value= and =max-value= now check decimal and floating-point model
+  fields. The value stayed a string, so every number passed.
+- The =:decimal= field type now creates its column. Its column type was
+  in a form that SXQL can't write.
+- An integer field accepted ="42abc"= as 42. Such input is now a field
+  error.
+- A malformed date returned a 500. It is now a field error.
+- A choice field turned any submitted text into a keyword. It now
+  matches the text against the declared choices and creates no symbols.
+- Date and time input was read as UTC but shown in the server's time
+  zone, so each edit shifted the value. Shiso now reads it in the
+  server's time zone.
+- A model with a =:field-type :email= field failed validation with an
+  argument-count error.
+- Whitespace-only text passed =not-blank=.
+- =valid-email= accepted an address that ends with a newline.
 - =cached-static= looked for files in the current directory, so a
   deployed binary started elsewhere produced unversioned URLs. It now
   uses the =static/= directory that =define-application= serves.
@@ -242,6 +309,16 @@ language, and send email from it.
   emails, background jobs or another module's first page were wrong.
   =define-application= now sets each module's prefix when it's
   evaluated, and a re-evaluated =define-module= keeps it.
+- Security: the =/static/= middleware served files from outside the
+  =static/= directories. A path such as =/static/../.env= returned any
+  file that the server could read.
+- A program copied to another machine didn't find its modules' =static/=
+  and =locale/= directories. It now looks for them under the current
+  directory.
+- =collect-static= copied nothing on a machine other than the one that
+  built the program.
+- A guarded module answered every path under its prefix, so a later
+  module at the same prefix never received them.
 
 ** Upgrading
 
@@ -281,8 +358,49 @@ language, and send email from it.
     =SHISO_EMAIL_QUEUE_DATABASE= to a path that lasts. It holds the
     email waiting to be sent.
 
+15. Replace your form classes with =define-changeset=. Replace
+    =make-model-form= with a =:model= changeset, or with
+    =make-model-changeset=.
+16. In controllers, replace =request-form-data= with =request-params=.
+    Create the changeset with =(cast 'name :data (request-params))=.
+17. Replace =validate-form= with =validate-changeset=, =save-form= with
+    =save-changeset=, and =clean= methods with =:clean=.
+18. Replace =render-form= and =render-fields= with your own markup. To
+    start, copy =src/hypermedia/form-components.lisp= from a new
+    project.
+19. Update your form components. =:value= is now a formatted string,
+    checkboxes use =:checkedp=, and each choice is a plist. =ac-fields=
+    takes =:changeset=.
+20. Replace =parse-field-value= with =cast-field-value=, and
+    =register-widget-field-class= with =register-widget-type=.
+21. Check the =:fields= and =:exclude= lists in your =define-admin=
+    forms. A name that the model lacks is now an error.
+22. Load your application.
+23. Open each form. Changesets report contradicting validators when they
+    build a form.
+24. Fix each field that a =validator-contradiction= error names. For
+    example, lower a =max-length= that is over its column size.
+25. Treat the cleaned value of a numeric field as a number, not a string.
+    Update =:clean= bodies and validators that expect text.
+26. Make an optional numeric column nullable, such as
+    =(or :decimal :null)=. A blank value is now NIL, not an empty string.
+27. Write a raw decimal column type as =(:numeric (8 2))=, not
+    =(:numeric 8 2)=.
+28. If you add routes to a guarded module with =myway:connect=, add them
+    with =define-route= instead. A guard no longer protects the former.
+29. If your tests expect a redirect for an unknown path under a guarded
+    module, expect a 404.
+
 ** Changed
 
+- The admin and the login and signup pages are built from changesets
+  and =almighty-html= components. Read them as examples.
+- The admin's submit button reads "Save".
+- A blank password on an admin edit keeps the stored value.
+- Signup errors appear beside the password confirmation and email
+  fields, not above the form.
+- =not-blank= rejects whitespace-only text.
+- The project template and the todo example use changesets.
 - =shiso:collectstatic= is renamed =shiso:collect-static=, to match the
   =collect-static= command.
 - Each request writes an access-log line to standard output. Set
@@ -320,6 +438,19 @@ language, and send email from it.
 - =shiso:current-path= returns the full request path (=script-name=
   plus =path-info=), not only the =path-info= after the mount.
 - =canonicalize-path= and =canonicalize-redirect-url= are exported.
+- A module's guard runs after a route matches, not before. An unknown
+  path under a guarded module returns 404, and a wrong method returns
+  405. An =OPTIONS= request gets 204 and =Allow=.
+- =define-application= always serves =/static/=, even when it finds no
+  =static/= directory at compile time.
+
+** Removed
+
+- The =shiso/forms= package and its exports from =shiso=, including the
+  field classes, =make-model-form=, =render-form=, =render-field= and
+  =render-fields=.
+- =shiso/auth/forms=. Use =shiso/auth:login-changeset= and
+  =shiso/auth:signup-changeset=.
 
 * 0.3
 

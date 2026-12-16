@@ -3,8 +3,8 @@
   (:local-nicknames (#:pw #:shiso/auth/password)
                     (#:user #:shiso/auth/user)
                     (#:guards #:shiso/auth/guards)
-                    (#:auth-forms #:shiso/auth/forms)
-                    (#:form #:shiso/forms/form)))
+                    (#:cs #:shiso/changesets)
+                    (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/auth)
 
@@ -136,59 +136,148 @@
       (assert-eql 403 (first response)))))
 
 ;;; ----------------------------------------------------------------------
-;;; Forms — non-DB validation paths.
+;;; Changesets — non-DB validation paths.
 
 (defmacro with-stubbed-user-lookup (&body body)
   "Stub `user:find-user-by-email' to always return NIL for the duration
-of BODY. Lets us exercise signup-form's `clean' method without a DB."
-  (let ((saved (gensym "SAVED")))
-    `(let ((,saved (fdefinition 'user:find-user-by-email)))
-       (unwind-protect
-            (progn
-              (setf (fdefinition 'user:find-user-by-email)
-                    (lambda (email) (declare (ignore email)) nil))
-              ,@body)
-         (setf (fdefinition 'user:find-user-by-email) ,saved)))))
+of BODY. Lets us exercise signup-changeset's :clean without a DB."
+  `(th:with-stubbed-functions
+       ((user:find-user-by-email (lambda (email) (declare (ignore email)) nil)))
+     ,@body))
 
-(define-test signup-form-rejects-mismatched-passwords ()
+(defun signup (email password &optional (confirmation password))
+  "A validated signup changeset."
+  (let ((changeset (cs:cast 'shiso/auth:signup-changeset
+                            :data `(("email" . ,email)
+                                    ("password" . ,password)
+                                    ("password-confirm" . ,confirmation)))))
+    (cs:validate-changeset changeset)
+    changeset))
+
+(define-test signup-rejects-mismatched-passwords ()
   (with-stubbed-user-lookup
-    (let ((form (auth-forms:make-signup-form
-                 :data '(("email" . "alice@example.com")
-                         ("password" . "longenough1")
-                         ("password-confirm" . "different1")))))
-      (assert-false (form:validate-form form)
-                    "Mismatched passwords should fail validation")
-      (assert-true (gethash :__all__ (form:form-errors form))
-                   "Mismatched passwords should produce a non-field error"))))
+    (let ((changeset (signup "alice@example.com" "longenough1" "different1")))
+      (assert-false (cs:changeset-validp changeset))
+      (assert-equal '("Passwords do not match.")
+                    (cs:field-errors changeset "password-confirm")))))
 
-(defun form-field-error (form field-name-string)
-  "Look up errors for a field by its name string. Forms store errors
-keyed by the field's :name symbol, which lives in the form-defining
-package (here: shiso/auth/forms); test code is in a different package,
-so we resolve the symbol explicitly."
-  (let ((sym (find-symbol (string-upcase field-name-string)
-                          :shiso/auth/forms)))
-    (and sym (gethash sym (form:form-errors form)))))
-
-(define-test signup-form-rejects-short-password ()
+(define-test signup-rejects-short-password ()
   (with-stubbed-user-lookup
-    (let ((form (auth-forms:make-signup-form
-                 :data '(("email" . "alice@example.com")
-                         ("password" . "short")
-                         ("password-confirm" . "short")))))
-      (assert-false (form:validate-form form)
-                    "Short password should fail validation")
-      (assert-true (form-field-error form "password")
-                   "Short password should produce a 'password' error"))))
+    (let ((changeset (signup "alice@example.com" "short")))
+      (assert-false (cs:changeset-validp changeset))
+      (assert-true (cs:field-errors changeset "password")))))
 
-(define-test signup-form-rejects-invalid-email ()
+(define-test signup-rejects-invalid-email ()
   (with-stubbed-user-lookup
-    (let ((form (auth-forms:make-signup-form
-                 :data '(("email" . "not-an-email")
-                         ("password" . "longenough1")
-                         ("password-confirm" . "longenough1")))))
-      (assert-false (form:validate-form form))
-      (assert-true (form-field-error form "email")))))
+    (let ((changeset (signup "not-an-email" "longenough1")))
+      (assert-false (cs:changeset-validp changeset))
+      (assert-true (cs:field-errors changeset "email")))))
+
+(define-test signup-accepts-good-input ()
+  (with-stubbed-user-lookup
+    (assert-true (cs:changeset-validp (signup " alice@example.com " "longenough1")))))
+
+(define-test login-does-not-authenticate-incomplete-input ()
+  (th:with-stubbed-functions
+      ((shiso/auth/session:authenticate
+        (lambda (&rest args)
+          (declare (ignore args))
+          (error "AUTHENTICATE must not run"))))
+    (let ((changeset (cs:cast 'shiso/auth:login-changeset
+                              :data '(("email" . "alice@example.com")))))
+      (assert-false (cs:validate-changeset changeset))
+      (assert-true (cs:field-errors changeset "password"))
+      (assert-false (cs:non-field-errors changeset)))))
+
+;;; ----------------------------------------------------------------------
+;;; The login and signup pages, end to end.
+
+(defun new-session ()
+  (make-hash-table :test 'equal))
+
+(defun submit (path session params)
+  "GET PATH for its CSRF token, then POST PARAMS to it."
+  (let ((token (th:csrf-token-in (th:call-module :shiso-auth path session))))
+    (th:call-module :shiso-auth path session
+                    :method :POST
+                    :params (acons "_csrf_token" token params))))
+
+(defun signup-params (email password &optional (confirmation password))
+  `(("email" . ,email)
+    ("password" . ,password)
+    ("password-confirm" . ,confirmation)))
+
+(define-test auth-pages-render-their-fields ()
+  (let ((login (th:response-body (th:call-module :shiso-auth "/login" (new-session))))
+        (signup (th:response-body (th:call-module :shiso-auth "/signup" (new-session)))))
+    (dolist (part '("type=\"email\"" "type=\"password\"" "name=\"_csrf_token\""
+                    "action=\"/login\"" "Sign in"))
+      (assert-true (search part login) part))
+    (assert-true (search "name=\"password-confirm\"" signup))
+    (assert-false (search "field-errors" signup)
+                  "A new form shows no errors")))
+
+(cs:define-changeset plain-field-changeset ((name)))
+
+(define-test auth-field-renders-a-string-field-as-text ()
+  (let* ((context (cs:field-context (cs:cast 'plain-field-changeset) 'name))
+         (html (almighty-html:render-to-string
+                (shiso/auth/components:ac-auth-field :field context))))
+    (assert-eq :text-input (getf context :widget))
+    (assert-true (search "type=\"text\"" html))
+    (assert-false (search "text-input" html))))
+
+(define-test signup-page-creates-a-user-and-logs-in ()
+  (th:with-memory-db (:tables (shiso/auth/user:user))
+    (let* ((session (new-session))
+           (response (submit "/signup" session
+                             (signup-params "alice@example.com" "secretpass1"))))
+      (assert-eql 302 (th:response-status response))
+      (let ((alice (user:find-user-by-email "alice@example.com")))
+        (assert-true alice)
+        (assert-true (user:check-password alice "secretpass1"))
+        (assert-eql (mito:object-id alice) (gethash :user-id session))))))
+
+(define-test signup-page-shows-errors-without-echoing-passwords ()
+  (th:with-memory-db (:tables (shiso/auth/user:user))
+    (user:make-user "taken@example.com" "secretpass1")
+    (let* ((response (submit "/signup" (new-session)
+                             (signup-params "taken@example.com"
+                                            "secretpass1" "otherpass22")))
+           (body (th:response-body response)))
+      (assert-eql 200 (th:response-status response))
+      (assert-true (search "A user with that email already exists." body))
+      (assert-true (search "Passwords do not match." body))
+      (assert-true (search "value=\"taken@example.com\"" body))
+      (assert-false (search "secretpass1" body))
+      (assert-false (search "otherpass22" body))
+      (assert-eql 1 (mito:count-dao 'shiso/auth/user:user)))))
+
+(define-test login-page-authenticates ()
+  (th:with-memory-db (:tables (shiso/auth/user:user))
+    (user:make-user "bob@example.com" "secretpass1")
+    (let* ((session (new-session))
+           (response (submit "/login" session
+                             '(("email" . "bob@example.com")
+                               ("password" . "wrongpass99"))))
+           (body (th:response-body response)))
+      (assert-eql 200 (th:response-status response))
+      (assert-true (search "Invalid email or password." body))
+      (assert-false (search "wrongpass99" body))
+      (assert-false (gethash :user-id session)))
+    (let* ((session (new-session))
+           (response (submit "/login?next=%2Fdashboard" session
+                             '(("email" . "bob@example.com")
+                               ("password" . "secretpass1")))))
+      (assert-eql 302 (th:response-status response))
+      (assert-equal "/dashboard" (th:response-header response :location))
+      (assert-true (gethash :user-id session)))))
+
+(define-test login-page-needs-a-csrf-token ()
+  (let ((response (th:call-module :shiso-auth "/login" (new-session)
+                                  :method :POST
+                                  :params '(("email" . "a@b.co")))))
+    (assert-eql 400 (th:response-status response))))
 
 ;;; ----------------------------------------------------------------------
 ;;; Routing — auth module is registered and admin module carries the
@@ -257,3 +346,54 @@ so we resolve the symbol explicitly."
     (assert-error 'error (setf (shiso:session-value :color) "blue"))
     ;; Does nothing, and signals nothing.
     (shiso:delete-session)))
+
+;;; ----------------------------------------------------------------------
+;;; WITH-GUARD and GUARD-CONTROLLER.
+
+(defclass guard-user (mock-user) ())
+
+(defmacro with-current-user ((user) &body body)
+  "Run BODY in a request by USER, or an anonymous one when USER is NIL."
+  `(let ((current ,user))
+     (th:with-stubbed-functions
+         ((shiso/auth/session:current-user-from-env
+           (lambda (env) (declare (ignore env)) current)))
+       (with-request-env ((session-env))
+         ,@body))))
+
+(defun staff-name-p (user)
+  (and user (mock-user-staffp user)))
+
+(defun outcome (result)
+  "What a guarded call did: its value, or the status that rejected it."
+  (if (consp result) (first result) result))
+
+(defun guarded-outcomes (user)
+  "What each kind of guard does with USER."
+  (with-current-user (user)
+    (list (outcome (shiso:with-guard (:require :login) :ran))
+          (outcome (shiso:with-guard (:require :staff) :ran))
+          (outcome (shiso:with-guard (:require :anonymous) :ran))
+          (outcome (shiso:with-guard (:require (:predicate staff-name-p)) :ran)))))
+
+(defun controller-outcomes (user)
+  (with-current-user (user)
+    (loop for spec in '((:require :login)
+                        (:require :staff)
+                        (:require :anonymous)
+                        (:require (:predicate staff-name-p)))
+          collect (outcome (funcall (shiso:guard-controller spec #'identity) :ran)))))
+
+(define-test with-guard-and-guard-controller-enforce-each-spec ()
+  (loop for (user expected) in (list (list nil '(302 302 :ran 403))
+                                     (list (make-mock-user) '(:ran 403 302 403))
+                                     (list (make-mock-user :staffp t) '(:ran :ran 302 :ran)))
+        do (assert-equal expected (guarded-outcomes user))
+           (assert-equal expected (controller-outcomes user))))
+
+(define-test guard-shorthands-use-their-specs ()
+  (with-current-user ((make-mock-user))
+    (assert-eq :ran (shiso:login-required :ran))
+    (assert-eql 403 (outcome (shiso:staff-required :ran)))
+    (assert-eq :ran (funcall (shiso:require-login (lambda () :ran))))
+    (assert-eql 403 (outcome (funcall (shiso:require-staff (lambda () :ran)))))))

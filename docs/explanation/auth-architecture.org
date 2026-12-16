@@ -21,7 +21,7 @@ chapter spells out the choices and their consequences.
 │                       - Module-level :around method     │
 │                       - Per-controller macros/HOFs      │
 │                                                          │
-│  shiso/auth/forms     login-form, signup-form           │
+│  shiso/auth/changesets login and signup changesets      │
 │  shiso/auth/controllers  login-view, logout-view, signup-view │
 │  shiso/auth/routes    /login, /logout, /signup           │
 └─────────────────────────────────────────────────────────┘
@@ -197,14 +197,15 @@ src/auth/
 ├── password.lisp         — hash/verify wrappers
 ├── user.lisp             — Mito model + CRUD helpers
 ├── session.lisp          — Mito session model, store factory, current-user
-├── guards.lisp           — spec evaluator + module :around + macros
-├── forms.lisp            — login-form, signup-form
+├── guards.lisp           — spec evaluator, route guard checker, macros
+├── changesets.lisp       — login and signup changesets
+├── components.lisp       — the login and signup pages
 ├── controllers.lisp      — login-view, logout-view, signup-view
 └── routes.lisp           — the shiso-auth define-module
 #+end_example
 
 Worth reading top-to-bottom once. It's the only subsystem that
-exercises the form layer, the model layer, the routing layer, and
+exercises the changeset layer, the model layer, the routing layer, and
 the middleware stack together — the cleanest example of how the
 pieces compose.
 

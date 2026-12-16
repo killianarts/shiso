@@ -2,7 +2,8 @@
   (:use #:cl #:lisp-unit2)
   (:local-nicknames (#:errors #:shiso/errors)
                     (#:routing #:shiso/routing)
-                    (#:server #:shiso/server)))
+                    (#:server #:shiso/server)
+                    (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/errors)
 
@@ -11,57 +12,26 @@
 (defun make-env (method path &key (accept "text/html") hx headers
                                   (remote-addr "127.0.0.1") body)
   "A Lack env for PATH. HEADERS is a plist of lowercase header names and values."
-  (let ((h (make-hash-table :test 'equal))
-        (octets (and body (flex:string-to-octets body :external-format :utf-8))))
-    (setf (gethash "accept" h) accept
-          (gethash "host" h) "localhost:5000")
-    (when hx (setf (gethash "hx-request" h) "true"))
-    (loop for (name value) on headers by #'cddr
-          do (setf (gethash name h) value))
-    (list :request-method method
-          :request-uri path
-          :path-info path
-          :script-name ""
-          :query-string nil
-          :server-name "localhost"
-          :server-port 5000
-          :server-protocol :http/1.1
-          :url-scheme "http"
-          :remote-addr remote-addr
-          :remote-port 12345
-          :headers h
-          :content-type (and body "application/x-www-form-urlencoded")
-          :content-length (and body (length octets))
-          :raw-body (flex:make-in-memory-input-stream (or octets #())))))
+  (th:make-test-env path :method method :query nil :accept accept :hx hx
+                         :headers headers :remote-addr remote-addr :body body))
 
-(defun status (response) (first response))
-(defun header (response name) (getf (second response) name))
-
-(defun body (response)
-  (let ((b (third response)))
-    (if (listp b) (format nil "~{~A~}" b) b)))
+(defun status (response) (th:response-status response))
+(defun header (response name) (th:response-header response name))
+(defun body (response) (th:response-body response))
 
 (defvar *log* nil "What the error middleware logged during the test.")
 
 (defmacro with-error-state (&body body)
   "Fresh module registry, routes and error pages; debug off; logs captured."
-  (let ((saved-routes (gensym)) (saved-modules (gensym)))
-    `(let ((,saved-routes shiso:*routes*)
-           (,saved-modules (alexandria:copy-hash-table shiso:*module-registry*))
-           (errors:*error-pages* (make-hash-table :test 'eql))
-           (errors:*debug* nil)
+  `(th:with-isolated-registries (:routes :modules :error-pages)
+     (let ((errors:*debug* nil)
            (errors:*debug-404* t)
            (errors:*log-client-errors* nil)
            (errors:*prefer-static-5xx* nil)
            (errors:*static-error-root* #p"/nonexistent/shiso-errors/")
            (*log* (make-string-output-stream)))
-       (clrhash shiso:*module-registry*)
-       (setf shiso:*routes* (make-instance 'shiso:routes :mapper (myway:make-mapper)))
-       (unwind-protect
-            (let ((*error-output* *log*))
-              ,@body)
-         (setf shiso:*module-registry* ,saved-modules
-               shiso:*routes* ,saved-routes)))))
+       (let ((*error-output* *log*))
+         ,@body))))
 
 (defun log-text () (get-output-stream-string *log*))
 
@@ -244,7 +214,7 @@
       (let ((errors:*debug* t))
         (let ((page (body (request app :get "/nope"))))
           (assert-true (search "tried these URL patterns" page))
-          (assert-true (search "things&#x2F;&lt;int:id&gt;" page) "typed pattern shown")
+          (assert-true (search "things/&lt;int:id&gt;" page) "typed pattern shown")
           (assert-true (search "trailing slash" page)))
         (assert-equal "app 404" (body (request app :get "/nope" :remote-addr "10.0.0.5")))
         (let ((errors:*debug-404* nil))
@@ -306,18 +276,10 @@
 
 (defmacro with-static-errors ((&rest files) &body body)
   "Bind *STATIC-ERROR-ROOT* to a temp directory holding FILES (name content ...)."
-  (let ((dir (gensym)))
-    `(let ((,dir (uiop:ensure-directory-pathname
-                  (format nil "~Ashiso-errors-~D/" (uiop:temporary-directory) (random 1000000)))))
-       (ensure-directories-exist ,dir)
-       (unwind-protect
-            (let ((errors:*static-error-root* ,dir))
-              (loop for (name content) on (list ,@files) by #'cddr
-                    do (with-open-file (s (merge-pathnames name ,dir) :direction :output
-                                                                      :if-exists :supersede)
-                         (write-string content s)))
-              ,@body)
-         (uiop:delete-directory-tree ,dir :validate t)))))
+  (let ((dir (gensym "DIR")))
+    `(th:with-temp-dir (,dir :prefix "shiso-errors" :files ,files)
+       (let ((errors:*static-error-root* ,dir))
+         ,@body))))
 
 (define-test static-file-when-the-page-fails ()
   (with-error-state
@@ -345,17 +307,14 @@
 
 (define-test last-resort-when-the-machinery-fails ()
   (with-error-state
-    (let ((original (fdefinition 'errors:render-error-response))
-          (app (make-app +basic-module+)))
-      (unwind-protect
-           (progn
-             (setf (fdefinition 'errors:render-error-response)
-                   (lambda (c env) (declare (ignore c env)) (error "renderer broke")))
-             (let ((r (request app :get "/nope")))
-               (assert-eql 500 (status r))
-               (assert-equal "500 Internal Server Error" (body r))
-               (assert-true (search "error handler itself failed" (log-text)))))
-        (setf (fdefinition 'errors:render-error-response) original)))))
+    (let ((app (make-app +basic-module+)))
+      (th:with-stubbed-functions
+          ((errors:render-error-response
+            (lambda (c env) (declare (ignore c env)) (error "renderer broke"))))
+        (let ((r (request app :get "/nope")))
+          (assert-eql 500 (status r))
+          (assert-equal "500 Internal Server Error" (body r))
+          (assert-true (search "error handler itself failed" (log-text))))))))
 
 ;;; Typed route parameters --------------------------------------------------------------------
 
@@ -444,15 +403,8 @@
   ((label :col-type :text)))
 
 (defmacro with-memory-db (&body body)
-  `(let ((saved mito:*connection*))
-     (unwind-protect
-          (progn
-            (setf mito:*connection* (dbi:connect :sqlite3 :database-name ":memory:"))
-            (let ((mito:*mito-logger-stream* nil))
-              (mito:ensure-table-exists 'err-row)
-              ,@body))
-       (ignore-errors (dbi:disconnect mito:*connection*))
-       (setf mito:*connection* saved))))
+  `(th:with-memory-db (:tables (err-row))
+     ,@body))
 
 (defun row-count () (mito:count-dao 'err-row))
 

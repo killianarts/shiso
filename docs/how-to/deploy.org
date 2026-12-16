@@ -45,13 +45,10 @@ anything except =true=, or pass =:debugp nil= explicitly.
 
 * Static files
 
-Run =collect-static= after each build, from the project directory on
-the machine that built the binary. It copies each module's =static/=
-directory into the project's =static/= directory. Each module records
-where its =static/= directory is when it compiles. So on another
-machine, the command finds nothing to copy. Pass
-=--hash= when the app uses =shiso:cached-static=. Then the
-fingerprinted files and =staticfiles.json= exist on disk, where the
+Run =collect-static= after each build, from the project directory. It
+copies each module's =static/= directory into the project's =static/=
+directory. Pass =--hash= when the app uses =shiso:cached-static=. Then
+the fingerprinted files and =staticfiles.json= exist on disk, where the
 reverse proxy can serve them:
 
 #+begin_src bash
@@ -60,6 +57,12 @@ reverse proxy can serve them:
 
 =--target DIR= copies into =DIR= instead of =./static/=. From Lisp,
 call =(shiso:collect-static :hash t)=.
+
+A module records where its =static/= and =locale/= directories are when
+it compiles. On another machine, the program looks for the same
+directories under its current directory, such as
+=src/modules/blog/locale/=. So run the program from a directory that has
+the =locale/= directories it needs, at those paths.
 
 Now =./static/= contains everything — ship it alongside the binary.
 A reverse proxy can serve it directly, skipping the Lisp server

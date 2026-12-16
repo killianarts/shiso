@@ -51,6 +51,8 @@ valve: experimental Shiso keys can be added without breaking Mito.
 Those become /defaults/. Your explicit slot options /win/ — except
 =:validators=, which are /prepended/ (so the default =max-length=
 runs first, then any extras).
+A validator with its own =:message= can replace a default instead. See
+[[file:../reference/validators.org][Reference: validators]].
 
 That's why the model can look terse:
 

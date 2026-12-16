@@ -4,7 +4,8 @@
                     (#:timing #:shiso/timing)
                     (#:routing #:shiso/routing)
                     (#:server #:shiso/server)
-                    (#:database #:shiso/database)))
+                    (#:database #:shiso/database)
+                    (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/timing)
 
@@ -12,50 +13,26 @@
 
 (defun make-env (method path &key (remote-addr "127.0.0.1") headers)
   "A Lack env for PATH, which may carry a query string."
-  (let ((h (make-hash-table :test 'equal)))
-    (setf (gethash "accept" h) "text/html"
-          (gethash "host" h) "localhost:5000")
-    (loop for (name value) on headers by #'cddr
-          do (setf (gethash name h) value))
-    (list :request-method method
-          :request-uri path
-          :path-info (subseq path 0 (position #\? path))
-          :script-name ""
-          :query-string nil
-          :server-name "localhost"
-          :server-port 5000
-          :server-protocol :http/1.1
-          :url-scheme "http"
-          :remote-addr remote-addr
-          :remote-port 12345
-          :headers h
-          :raw-body (flex:make-in-memory-input-stream #()))))
+  (th:make-test-env path :method method :query nil :remote-addr remote-addr :headers headers))
 
-(defun header (response name) (getf (second response) name))
+(defun header (response name) (th:response-header response name))
 
 (defvar *log* nil)
 
 (defmacro with-timing-state ((&rest settings) &body body)
   "Fresh routes and modules, debug off, the access log captured, and
 SETTINGS (name value ...) on top of quiet defaults."
-  (let ((saved-routes (gensym)) (saved-modules (gensym)))
-    `(let ((,saved-routes shiso:*routes*)
-           (,saved-modules (alexandria:copy-hash-table shiso:*module-registry*))
-           (errors:*debug* nil)
+  `(th:with-isolated-registries (:routes :modules)
+     (let ((errors:*debug* nil)
            (errors:*log-client-errors* nil)
            (*log* (make-string-output-stream)))
-       (clrhash shiso:*module-registry*)
-       (setf shiso:*routes* (make-instance 'shiso:routes :mapper (myway:make-mapper)))
-       (unwind-protect
-            (let ((timing:*access-log-stream* *log*)
-                  (*error-output* (make-broadcast-stream)))
-              (shiso:with-settings (:server/timing-header :total
-                                    :server/access-log :logfmt
-                                    :server/slow-request-ms 0
-                                    ,@settings)
-                ,@body))
-         (setf shiso:*module-registry* ,saved-modules
-               shiso:*routes* ,saved-routes)))))
+       (let ((timing:*access-log-stream* *log*)
+             (*error-output* (make-broadcast-stream)))
+         (shiso:with-settings (:server/timing-header :total
+                               :server/access-log :logfmt
+                               :server/slow-request-ms 0
+                               ,@settings)
+           ,@body)))))
 
 (defun log-text () (get-output-stream-string *log*))
 
@@ -64,14 +41,8 @@ SETTINGS (name value ...) on top of quiet defaults."
   (timing:wrap-request-timing (errors:wrap-http-errors handler)))
 
 (defmacro with-memory-db (&body body)
-  `(let ((saved mito:*connection*))
-     (unwind-protect
-          (progn
-            (setf mito:*connection* (dbi:connect :sqlite3 :database-name ":memory:"))
-            (let ((mito:*mito-logger-stream* nil))
-              ,@body))
-       (ignore-errors (dbi:disconnect mito:*connection*))
-       (setf mito:*connection* saved))))
+  `(th:with-memory-db ()
+     ,@body))
 
 (defun query-one (sql)
   (second (first (mito:retrieve-by-sql sql))))

@@ -27,12 +27,17 @@
                 #:authenticate)
   (:import-from #:shiso/auth/guards
                 #:check-guard
+                #:with-guard
+                #:guard-controller
                 #:require-login
                 #:require-staff
                 #:login-required
                 #:staff-required
                 #:*login-url*
                 #:*post-login-redirect*)
+  (:import-from #:shiso/auth/changesets
+                #:login-changeset
+                #:signup-changeset)
   (:import-from #:shiso/auth/createsuperuser
                 #:create-superuser
                 #:superuser-error)
@@ -65,12 +70,17 @@
    #:authenticate
    ;; Guards
    #:check-guard
+   #:with-guard
+   #:guard-controller
    #:require-login
    #:require-staff
    #:login-required
    #:staff-required
    #:*login-url*
    #:*post-login-redirect*
+   ;; Changesets behind the login and signup pages
+   #:login-changeset
+   #:signup-changeset
    ;; Management
    #:create-superuser
    #:superuser-error))

@@ -1,12 +1,12 @@
 (defpackage #:shiso/t/routes
-  (:use #:cl #:lisp-unit2))
+  (:use #:cl #:lisp-unit2)
+  (:local-nicknames (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/routes)
 
 (defmacro with-fresh-routes (&body body)
   "Bind shiso:*routes* to a fresh routes instance for testing."
-  `(let ((shiso:*routes* (make-instance 'shiso:routes
-                                        :mapper (myway:make-mapper))))
+  `(th:with-isolated-registries (:routes)
      ,@body))
 
 (defun registered-routes ()
@@ -109,3 +109,14 @@
     (let ((route (find-route (intern "ADMIN:USERS" :keyword))))
       (assert-string= "/admin/users" (route-url route)
                       "Route rule should have root prepended"))))
+
+(define-test response-helpers-take-a-status-and-headers ()
+  (loop for (helper content-type)
+          in '((shiso:text-response "text/plain; charset=utf-8")
+               (shiso:json-response "application/json; charset=utf-8")
+               (shiso:xml-response "application/xml; charset=utf-8")
+               (shiso:html-fragment-response "text/html; charset=utf-8"))
+        do (assert-equal `(200 (:content-type ,content-type) ("body"))
+                         (funcall helper "body"))
+           (assert-equal `(201 (:content-type ,content-type :x-total "3") ("body"))
+                         (funcall helper "body" :code 201 :headers '(:x-total "3")))))

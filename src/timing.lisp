@@ -1,7 +1,8 @@
 (defpackage #:shiso/timing
   (:use #:cl)
   (:local-nicknames (#:settei #:almighty-settei)
-                    (#:errors #:shiso/errors))
+                    (#:errors #:shiso/errors)
+                    (#:internal #:shiso/internal))
   (:export
    #:wrap-request-timing
    #:with-timing
@@ -163,8 +164,7 @@ list: a controller's headers may be a literal."
   (let ((existing (getf headers name)))
     (list* name (if existing (format nil "~A, ~A" existing value) value)
            (if existing
-               (loop for (k v) on headers by #'cddr
-                     unless (eq k name) append (list k v))
+               (internal:plist-remove-key headers name)
                headers))))
 
 ;;; The access log
@@ -181,15 +181,12 @@ list: a controller's headers may be a literal."
           (t nil))))
 
 (defun timestamp ()
-  (multiple-value-bind (s m h d mo y) (decode-universal-time (get-universal-time) 0)
-    (format nil "~4,'0D-~2,'0D-~2,'0DT~2,'0D:~2,'0D:~2,'0DZ" y mo d h m s)))
+  (internal:format-utc-timestamp (get-universal-time) :separator #\T))
 
 (defun request-path (env)
   "The path the client asked for, without its query string: a query string
 can hold a token."
-  (let* ((uri (or (getf env :request-uri) (getf env :path-info) "/"))
-         (end (position #\? uri)))
-    (subseq uri 0 end)))
+  (internal:env-request-path env))
 
 (defun logfmt-value (value)
   (let ((string (princ-to-string value)))
@@ -210,13 +207,7 @@ can hold a token."
   (if (realp value)
       (princ-to-string value)
       (with-output-to-string (s)
-        (write-char #\" s)
-        (loop for c across (princ-to-string value)
-              do (cond ((char= c #\") (write-string "\\\"" s))
-                       ((char= c #\\) (write-string "\\\\" s))
-                       ((char< c #\Space) (format s "\\u~4,'0X" (char-code c)))
-                       (t (write-char c s))))
-        (write-char #\" s))))
+        (internal:write-json-string (princ-to-string value) s))))
 
 (defun log-fields (env status bytes timing total-ms gc-ms)
   "The access-log line's fields, as (NAME VALUE) pairs, without the empty

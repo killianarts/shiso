@@ -2,7 +2,8 @@
   (:use #:cl)
   (:local-nicknames (#:ah #:almighty-html)
                     (#:settei #:almighty-settei)
-                    (#:static #:shiso/static))
+                    (#:static #:shiso/static)
+                    (#:internal #:shiso/internal))
   (:export
    ;; Conditions
    #:http-error
@@ -191,10 +192,13 @@ page or the debugger. Add methods for conditions your application expects:
 
 ;;; The registry
 
-(defvar *error-pages* (make-hash-table :test 'eql)
-  "Keys: an integer status, :4XX, :5XX or T. Values: functions of the
+(internal:define-registry
+  :var *error-pages*
+  :test eql
+  :documentation "Keys: an integer status, :4XX, :5XX or T. Values: functions of the
 condition returning an HTML string, an almighty-html node, or a full Clack
-response list.")
+response list."
+  :remove-fn remove-error-page)
 
 (defmacro define-error-page (key (condition-var) &body body)
   "Define the page for KEY: a status like 404, :4XX or :5XX for a class, or T
@@ -210,9 +214,6 @@ so re-evaluating the form takes effect at once."
              ,@body))
      ',key))
 
-(defun remove-error-page (key)
-  (remhash key *error-pages*))
-
 (defun find-error-page (status)
   "Exact status, then its class (:4XX or :5XX), then T, then the default."
   (or (gethash status *error-pages*)
@@ -224,13 +225,10 @@ so re-evaluating the form takes effect at once."
 
 (defun request-header (env name)
   "Header NAME (lowercase) of ENV, or NIL. ENV may be NIL."
-  (let ((headers (and env (getf env :headers))))
-    (and (hash-table-p headers) (gethash name headers))))
+  (internal:env-header env name))
 
 (defun request-path (env)
-  (let* ((uri (or (getf env :request-uri) (getf env :path-info) "/"))
-         (end (position #\? uri)))
-    (subseq uri 0 end)))
+  (internal:env-request-path env))
 
 (defun response-kind (env)
   ":JSON, :FRAGMENT (HTMX) or :HTML. A substring check, not full Accept
@@ -277,16 +275,12 @@ would wait on the terminal."
 
 (defun log-timestamp ()
   "ISO-8601-ish UTC timestamp for log lines."
-  (multiple-value-bind (s m h d mo y)
-      (decode-universal-time (get-universal-time) 0)
-    (format nil "~4,'0D-~2,'0D-~2,'0D ~2,'0D:~2,'0D:~2,'0DZ" y mo d h m s)))
+  (internal:format-utc-timestamp))
 
 (defun write-log (text)
   "Write TEXT to *ERROR-OUTPUT* (journald under systemd), with secret
 settings' values masked."
-  (ignore-errors
-   (write-string (or (ignore-errors (settei:redact text)) text) *error-output*)
-   (force-output *error-output*)))
+  (internal:write-log text))
 
 (defun trim-backtrace (text)
   "TEXT without the frames above the signal: printing the backtrace and this
@@ -316,9 +310,7 @@ BACKTRACE. Never the env: it holds the session cookie and CSRF token."
   (let ((referer (request-header env "referer"))
         (host (request-header env "host")))
     (when (and referer host)
-      (let* ((start (let ((p (search "://" referer))) (if p (+ p 3) 0)))
-             (end (position #\/ referer :start start)))
-        (string-equal host (subseq referer start end))))))
+      (string-equal host (internal:url-host referer)))))
 
 (defun log-client-error (c env)
   "One line for an expected error, by *LOG-CLIENT-ERRORS*; mapped 5xx always."
@@ -397,17 +389,7 @@ code { font-size: 0.9em; }
               (when message (ah:</> (p message)))))))
 
 (defun json-escape (string)
-  (with-output-to-string (out)
-    (loop for ch across string
-          do (case ch
-               (#\" (write-string "\\\"" out))
-               (#\\ (write-string "\\\\" out))
-               (#\Newline (write-string "\\n" out))
-               (#\Return (write-string "\\r" out))
-               (#\Tab (write-string "\\t" out))
-               (t (if (< (char-code ch) 32)
-                      (format out "\\u~4,'0X" (char-code ch))
-                      (write-char ch out)))))))
+  (internal:json-escape string))
 
 (defun extra-headers (c)
   (append (http-error-headers c)
@@ -619,8 +601,7 @@ use the database."
   "A copy of ENV with a new stream over BODY. A copy, because lack/request
 changes the env it's given (it wraps :raw-body and appends :body-parameters),
 and a retry must start from the request as it came."
-  (let ((copy (loop for (key value) on env by #'cddr
-                    unless (eq key :raw-body) append (list key value))))
+  (let ((copy (internal:plist-remove-key env :raw-body)))
     (if body
         (list* :raw-body (flex:make-in-memory-input-stream body) copy)
         copy)))

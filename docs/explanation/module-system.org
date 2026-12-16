@@ -29,8 +29,9 @@ The macroexpansion does three things:
 3. Stores the module instance under =(:KEYWORD-NAME)= in
    =*module-registry*=.
 
-The =(:guard …)= option, if present, is attached to the instance
-and consulted at dispatch time.
+The =(:guard …)= option, if present, is attached to the instance.
+Each route consults it after it matches, unless the route has a
+=:guard= of its own.
 
 * An application mounts modules at prefixes
 

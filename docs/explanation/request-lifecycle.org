@@ -96,10 +96,10 @@ Imagine =GET /polls/3=:
 
 11. The polls module's =lack/component:call=:
     - Binds =shiso:*request*= to =(lack/request:make-request env)=.
-    - Runs the guard (none here, so =:allow=).
     - Calls =myway:dispatch= on its mapper with path =/3=. The
       =/:id= route matches; the endpoint function is invoked with
       =:id="3"= as the param.
+    - The endpoint checks the route's guard (none here).
     - The endpoint's closure calls =(funcall controller params)=
       which becomes =(controllers:detail "3")=.
 

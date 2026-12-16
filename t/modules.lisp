@@ -1,27 +1,13 @@
 (defpackage #:shiso/t/modules
-  (:use #:cl #:lisp-unit2))
+  (:use #:cl #:lisp-unit2)
+  (:local-nicknames (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/modules)
 
-(defun fresh-registry ()
-  "Clear the module registry for a clean test."
-  (clrhash shiso:*module-registry*))
-
-(defun fresh-routes ()
-  "Reset *routes* to a fresh mapper."
-  (setf shiso:*routes* (make-instance 'shiso:routes :mapper (myway:make-mapper))))
-
 (defmacro with-fresh-routes (&body body)
   "Execute BODY with a fresh module registry and fresh global routes."
-  (let ((saved-routes (gensym "SAVED-ROUTES"))
-        (saved-modules (gensym "SAVED-MODULES")))
-    `(let ((,saved-routes shiso:*routes*)
-           (,saved-modules (alexandria:copy-hash-table shiso:*module-registry*)))
-       (fresh-registry)
-       (fresh-routes)
-       (unwind-protect (progn ,@body)
-         (setf shiso:*module-registry* ,saved-modules
-               shiso:*routes* ,saved-routes)))))
+  `(th:with-isolated-registries (:modules :routes)
+     ,@body))
 
 (defun module-routes-list (mod)
   "Get all routes from a module's mapper as a list."
@@ -212,20 +198,7 @@
 
 (defun make-test-env (path &key (method :GET))
   "Create a minimal Lack environment for testing."
-  (list :request-method method
-        :request-uri path
-        :path-info path
-        :query-string ""
-        :server-name "localhost"
-        :server-port 5000
-        :server-protocol :http/1.1
-        :url-scheme "http"
-        :remote-addr "127.0.0.1"
-        :remote-port 12345
-        :content-type nil
-        :content-length nil
-        :headers (make-hash-table :test 'equal)
-        :input (make-string-input-stream "")))
+  (th:make-test-env path :method method))
 
 (define-test module-dispatches-unprefixed-route ()
   (with-fresh-routes
@@ -415,3 +388,115 @@
       (let ((slash-response (funcall app (make-test-env "/staff/"))))
         (assert-eql 301 (first slash-response))
         (assert-string= "/staff" (getf (second slash-response) :location))))))
+
+(define-test dual-mounted-module-binds-prefix-dynamically ()
+  (with-fresh-routes
+    (eval '(shiso:define-module dual-mod
+             (:urls (:GET "/here" (lambda () (shiso:http-response (shiso:url "dual-mod:here"))) "here"))))
+    (eval '(shiso:define-application dual-app ()
+             (:modules ("/v1" dual-mod)
+                       ("/v2" dual-mod))))
+    (let* ((app (symbol-value (intern "DUAL-APP" :cl-user)))
+           (mod (shiso:get-module :dual-mod))
+           (r2 (funcall app (make-test-env "/v2/here")))
+           (r1 (funcall app (make-test-env "/v1/here"))))
+      (assert-string= "/v2/here" (first (third r2))
+                      "Request through second mount should resolve URLs under /v2")
+      (assert-string= "/v1/here" (first (third r1))
+                      "Request through first mount should resolve URLs under /v1")
+      (assert-string= "/v1" (shiso:module-prefix mod)
+                      "Shared module-prefix slot must not be mutated by /v2 request"))))
+
+;;; ----------------------------------------------------------------------
+;;; Guards on modules and on single routes. The requests are anonymous.
+
+(defun dispatch (mounts path &key (method :get))
+  "The status that PATH gets from MOUNTS, a list of (prefix . module), or
+:FELL-THROUGH when no module takes it."
+  (let ((app (lambda (env) (declare (ignore env)) :fell-through)))
+    (loop for (prefix . name) in (reverse mounts)
+          do (setf app (funcall (shiso/routing:make-module-mount-middleware prefix name)
+                                app)))
+    (let ((response (funcall app (th:make-test-env path :method method))))
+      (if (consp response) (first response) response))))
+
+(defun page ()
+  (shiso:http-response "page"))
+
+(defun numbered-page (number)
+  (shiso:http-response (princ-to-string number)))
+
+(define-test a-route-can-drop-its-modules-guard ()
+  (with-fresh-routes
+    (eval '(shiso:define-module guarded-pages
+             (:guard (:require :login))
+             (:urls (:GET "/" 'page "index")
+                    (:GET "/open" 'page "open" :guard nil))))
+    (assert-eql 302 (dispatch '(("" . :guarded-pages)) "/"))
+    (assert-eql 200 (dispatch '(("" . :guarded-pages)) "/open"))))
+
+(define-test a-route-can-have-a-guard-of-its-own ()
+  (with-fresh-routes
+    (eval '(shiso:define-module open-pages
+             (:urls (:GET "/" 'page "index")
+                    (:GET "/account" 'page "account" :guard (:require :login))
+                    (:GET "/n/<int:number>" 'numbered-page "number"
+                     :guard (:require :login)))))
+    (let ((mounts '(("" . :open-pages))))
+      (assert-eql 200 (dispatch mounts "/"))
+      (assert-eql 302 (dispatch mounts "/account"))
+      (assert-eql 302 (dispatch mounts "/n/3"))
+      (assert-eq :fell-through (dispatch mounts "/n/three")))))
+
+(define-test a-guarded-module-lets-unmatched-paths-through ()
+  (with-fresh-routes
+    (eval '(shiso:define-module first-mount
+             (:guard (:require :staff))
+             (:urls (:GET "/private" 'page "private"))))
+    (eval '(shiso:define-module second-mount
+             (:urls (:GET "/public" 'page "public"))))
+    (let ((mounts '(("/area" . :first-mount) ("/area" . :second-mount))))
+      (assert-eql 302 (dispatch mounts "/area/private"))
+      (assert-eql 200 (dispatch mounts "/area/public"))
+      (assert-eq :fell-through (dispatch mounts "/area/nowhere")))))
+
+(define-test routes-added-later-inherit-the-modules-guard ()
+  (with-fresh-routes
+    (eval '(shiso:define-module late-routes
+             (:guard (:require :login))
+             (:urls (:GET "/" 'page "index"))))
+    (let ((module (shiso:get-module :late-routes))
+          (mounts '(("" . :late-routes))))
+      (shiso:define-route :get "/added" :controller 'page :name "added"
+                                        :routes (shiso:module-routes module))
+      (assert-eql 302 (dispatch mounts "/added"))
+      (setf (shiso/modules:module-guard module) nil)
+      (assert-eql 200 (dispatch mounts "/added")))))
+
+(define-test a-hand-built-modules-guard-protects-its-routes ()
+  (with-fresh-routes
+    (let ((routes (make-instance 'shiso:routes :mapper (myway:make-mapper))))
+      (shiso:define-route :get "/" :controller 'page :name "index" :routes routes)
+      (shiso:register-module :hand-built
+                             (make-instance 'shiso:module :routes routes
+                                                          :guard '(:require :login)))
+      (assert-eql 302 (dispatch '(("" . :hand-built)) "/")))))
+
+(define-test a-guarded-route-needs-a-guard-checker ()
+  (with-fresh-routes
+    (eval '(shiso:define-module unchecked
+             (:urls (:GET "/" 'page "index" :guard (:require :login)))))
+    (let ((shiso/routing:*route-guard-checker* nil))
+      (assert-error 'error (dispatch '(("" . :unchecked)) "/")))))
+
+(define-test admin-routes-all-require-staff ()
+  (let ((mounts '(("/staff" . :shiso-admin))))
+    (loop for (method path) in '((:get "/staff")
+                                 (:get "/staff/book")
+                                 (:get "/staff/book/build")
+                                 (:post "/staff/book/persist")
+                                 (:get "/staff/book/1")
+                                 (:post "/staff/book/1")
+                                 (:post "/staff/book/1/delete"))
+          do (assert-eql 302 (dispatch mounts path :method method) path))
+    (assert-eq :fell-through (dispatch mounts "/staff/a/b/c"))))

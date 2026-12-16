@@ -1,7 +1,8 @@
 (defpackage #:shiso/t/mail
   (:use #:cl #:lisp-unit2)
   (:local-nicknames (#:email #:almighty-email)
-                    (#:fake #:almighty-smtp/t/server)))
+                    (#:fake #:almighty-smtp/t/server)
+                    (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/mail)
 
@@ -84,16 +85,12 @@ SETTINGS on top. Errors logged while sending are kept out of the output."
       (assert-false (find #\Return printed)))))
 
 (define-test the-file-backend-writes-eml-files ()
-  (let ((directory (uiop:ensure-directory-pathname
-                    (merge-pathnames (format nil "shiso-mail-~a/" (email:random-token 4))
-                                     (uiop:temporary-directory)))))
-    (unwind-protect
-         (with-mail (:email/backend :file :email/file-path directory)
-           (shiso:send-mail :to "a@example.com" :subject "Filed" :text "Hi.")
-           (let ((files (directory (merge-pathnames "*.eml" directory))))
-             (assert-eql 1 (length files))
-             (assert-true (search "Subject: Filed" (uiop:read-file-string (first files))))))
-      (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore))))
+  (th:with-temp-dir (directory :prefix "shiso-mail")
+    (with-mail (:email/backend :file :email/file-path directory)
+      (shiso:send-mail :to "a@example.com" :subject "Filed" :text "Hi.")
+      (let ((files (directory (merge-pathnames "*.eml" directory))))
+        (assert-eql 1 (length files))
+        (assert-true (search "Subject: Filed" (uiop:read-file-string (first files))))))))
 
 (defclass counting-backend (shiso:mail-backend)
   ((sent :initform '() :accessor sent)))
@@ -146,15 +143,7 @@ the :email/ settings pointing at it. Return CLIENT's value and the peer."
 
 (defun accept (server &rest replies)
   "Accept one message, answering each RCPT TO with the next of REPLIES."
-  (fake:expect server "MAIL FROM:")
-  (fake:say server "250 ok")
-  (dolist (reply (or replies '("250 ok")))
-    (fake:expect server "RCPT TO:")
-    (fake:say server reply))
-  (fake:expect server "DATA")
-  (fake:say server "354 go on")
-  (prog1 (fake:hear-data server)
-    (fake:say server "250 queued")))
+  (apply #'th:smtp-accept server replies))
 
 (define-test smtp-sends-over-one-connection ()
   (multiple-value-bind (result server)

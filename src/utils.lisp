@@ -27,7 +27,8 @@
    #:html-fragment-response
    #:ensure-session-table
    #:canonicalize-path
-   #:canonicalize-redirect-url))
+   #:canonicalize-redirect-url
+   #:safe-next-url))
 
 (in-package #:shiso/utils)
 
@@ -57,6 +58,16 @@ alist of (keyword . string)."
    that the application trailing-slash middleware strips (redirect loop)."
   (routing:canonicalize-redirect-url url))
 
+(defun safe-next-url (raw)
+  "Return RAW canonicalized when it is a safe local path (starts with a single
+\"/\", not \"//\"), or NIL otherwise. Prevents open redirects and trailing-slash
+redirect loops."
+  (when (and (stringp raw)
+             (plusp (length raw))
+             (char= (char raw 0) #\/)
+             (not (and (> (length raw) 1) (char= (char raw 1) #\/))))
+    (canonicalize-redirect-url raw)))
+
 (defun redirect-response (url &key (code 302))
   "Return a Clack-style redirect response to URL.
 
@@ -74,18 +85,24 @@ alist of (keyword . string)."
   (let ((s (current-session-hash)))
     (when s (csrf:csrf-token s))))
 
-(defun text-response (body &key (code 200))
-  `(,code (:content-type "text/plain; charset=utf-8") (,body)))
-
-(defun json-response (body &key (code 200))
-  `(,code (:content-type "application/json; charset=utf-8") (,body)))
-
-(defun xml-response (body &key (code 200))
-  "A response of XML: BODY, a string, as application/xml in UTF-8."
-  `(,code (:content-type "application/xml; charset=utf-8") (,body)))
-
-(defun html-fragment-response (body &key (code 200))
-  `(,code (:content-type "text/html; charset=utf-8") (,body)))
+(macrolet ((define-response-type (name content-type documentation)
+             `(defun ,name (body &key (code 200) (headers nil))
+                ,documentation
+                (list code
+                      (append (list :content-type ,content-type) headers)
+                      (list body)))))
+  (define-response-type text-response "text/plain; charset=utf-8"
+    "A response of plain text: BODY, a string, in UTF-8. CODE is the status, and
+HEADERS a plist of further headers.")
+  (define-response-type json-response "application/json; charset=utf-8"
+    "A response of JSON: BODY, a string that is already encoded. CODE is the
+status, and HEADERS a plist of further headers.")
+  (define-response-type xml-response "application/xml; charset=utf-8"
+    "A response of XML: BODY, a string, as application/xml in UTF-8. CODE is the
+status, and HEADERS a plist of further headers.")
+  (define-response-type html-fragment-response "text/html; charset=utf-8"
+    "A response of HTML that is part of a page: BODY, a string. CODE is the
+status, and HEADERS a plist of further headers."))
 
 (defun find-named-route (name)
   "The MyWay route NAME names, and the prefix to put before its path.
@@ -112,14 +129,14 @@ Returns NIL when no route has that name."
                   (values (myway:find-route-by-name
                            (routing:routes-mapper (modules:module-routes mod))
                            short-kw)
-                          (modules:module-prefix mod))
+                          (modules:effective-module-prefix mod-kw mod))
                   ;; No module — full "module:route" as a single global name.
                   (global)))
             (global))))))
 
 (defun route-parameter-names (route)
   "The keywords naming ROUTE's path parameters, as :ID for \"/<int:id>\"."
-  (remove :splat (myway.rule::rule-param-keys (myway:route-rule route))))
+  (routing:route-parameter-names route))
 
 (defun url (name &rest params)
   "Return the URL for a named route, with module prefix prepended.
@@ -142,9 +159,6 @@ NAME is usually \"module:route\" (e.g. \"articles:index\"); see
   (if requests:*request*
       (routing:full-path-from-env (req:request-env requests:*request*))
       ""))
-
-(defun params ()
-  ())
 
 (defun static (path)
   "Return the URL path for a static file. Like Django's {% static %} tag.
@@ -204,9 +218,3 @@ The table schema matches what lack/session/store/dbi expects:
               id-column-name
               data-column-name))
     t))
-
-(defun debug! (sym)
-  (when (symbolp sym)
-    (format *standard-output* "~%~%=== SHISO DEBUG ===~%~%~a: ~a~%~%" (symbol-name sym) sym))
-  (unless (symbolp sym)
-    (format *standard-output* "~%~%=== SHISO DEBUG ===~%~%~a~%~%" sym)))

@@ -40,21 +40,27 @@ its repository, would keep it out of Shiso's too.")
     (when out
       (write-string *dotenv* out))))
 
-(defun new-application (name)
-  "Scaffold a new Shiso application in ./<name>/."
-  (let ((source (template-dir :app))
-        (target (merge-pathnames (concatenate 'string name "/")
-                                 (uiop:getcwd))))
+(defun scaffold-from-template (kind label target bindings)
+  "Validate template KIND and TARGET directory, then render BINDINGS into TARGET."
+  (let ((source (template-dir kind)))
     (unless (uiop:directory-exists-p source)
       (format *error-output*
-              "Cannot find application template at ~A.~%~
+              "Cannot find ~A template at ~A.~%~
                Set SHISO_HOME to a Shiso checkout, or install Shiso with `make install`.~%"
-              source)
+              label source)
       (uiop:quit 1))
     (when (uiop:directory-exists-p target)
       (format *error-output* "Refusing to overwrite existing directory: ~A~%" target)
       (uiop:quit 1))
-    (render:render-template source target `(("application-name" . ,name)))
+    (ensure-directories-exist target)
+    (render:render-template source target bindings)
+    target))
+
+(defun new-application (name)
+  "Scaffold a new Shiso application in ./<name>/."
+  (let ((target (merge-pathnames (concatenate 'string name "/")
+                                 (uiop:getcwd))))
+    (scaffold-from-template :app "application" target `(("application-name" . ,name)))
     (write-dotenv target)
     (format t "Application scaffolded at ~A~%~%" target)
     (format t "Next steps:~%")
@@ -65,20 +71,9 @@ its repository, would keep it out of Shiso's too.")
 
 (defun new-module (name)
   "Scaffold a new module under ./src/modules/<name>/ in the current application."
-  (let ((source (template-dir :module))
-        (target (merge-pathnames (concatenate 'string "src/modules/" name "/")
+  (let ((target (merge-pathnames (concatenate 'string "src/modules/" name "/")
                                  (uiop:getcwd))))
-    (unless (uiop:directory-exists-p source)
-      (format *error-output*
-              "Cannot find module template at ~A.~%~
-               Set SHISO_HOME to a Shiso checkout, or install Shiso with `make install`.~%"
-              source)
-      (uiop:quit 1))
-    (when (uiop:directory-exists-p target)
-      (format *error-output* "Refusing to overwrite existing directory: ~A~%" target)
-      (uiop:quit 1))
-    (ensure-directories-exist target)
-    (render:render-template source target `(("module-name" . ,name)))
+    (scaffold-from-template :module "module" target `(("module-name" . ,name)))
     (format t "Module scaffolded at src/modules/~A/.~%~%" name)
     (format t "Add it to your application's .asd by including ~S in :depends-on,~%" name)
     (format t "then mount it in src/routes.lisp:~%~%")

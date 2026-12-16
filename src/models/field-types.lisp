@@ -1,6 +1,7 @@
 (defpackage #:shiso/models/field-types
   (:use #:cl)
-  (:local-nicknames (#:validators #:shiso/validators))
+  (:local-nicknames (#:validators #:shiso/validators)
+                    (#:internal #:shiso/internal))
   (:export
    #:*field-types*
    #:define-field-type
@@ -37,33 +38,58 @@ BODY returns a plist of slot-option defaults."
 
 (defun plist-remove-keys (plist keys)
   "Return a fresh plist with KEYS removed."
-  (loop for (k v) on plist by #'cddr
-        unless (member k keys)
-          append (list k v)))
+  (internal:plist-remove-keys plist keys))
+
+(defun replaces-validator-p (declared default)
+  "True when the validator DECLARED on a slot, with its own :MESSAGE, takes
+the place of the field type's validator DEFAULT."
+  (flet ((name (form) (if (consp form) (first form) form))
+         (arguments (form) (if (consp form) (rest form) '())))
+    (when (and (consp declared) (eq (name declared) (name default)))
+      ;; The arguments before :MESSAGE say what the validator checks.
+      (let ((end (position :message (arguments declared))))
+        (and end
+             ;; A new length limit replaces the old one. Another pattern,
+             ;; say, is a second check.
+             (or (eq (name default) 'validators:max-length)
+                 (equal (subseq (arguments declared) 0 end)
+                        (arguments default))))))))
 
 (defun merge-field-options (defaults user-plist consumed-keys)
   "Merge field-type DEFAULTS with USER-PLIST.
 - Remove :field-type and CONSUMED-KEYS from user plist
-- Translate :default to :initform
-- User options win over defaults
-- :validators append (defaults first, then user)"
-  (let* ((skip-keys (list* :field-type :default consumed-keys))
+- Translate :default to :initform (including explicit :default nil)
+- User options win over defaults (including explicit nil overrides)
+- :validators append (defaults first, then user), and a user validator with
+  its own :MESSAGE replaces the default it restates"
+  (let* ((absent '#:absent)
+         (skip-keys (list* :field-type :default consumed-keys))
+         (default-val (getf user-plist :default absent))
+         (initform-val (getf user-plist :initform absent))
          ;; Clean user plist: remove consumed keys, translate :default
          (user (plist-remove-keys user-plist skip-keys))
-         (user (if (and (getf user-plist :default)
-                        (not (getf user-plist :initform)))
-                   (list* :initform (getf user-plist :default) user)
+         (user (if (and (not (eq default-val absent))
+                        (eq initform-val absent))
+                   (list* :initform default-val user)
                    user))
          ;; Prepend validators from defaults before user validators
          (user (let ((default-vals (getf defaults :validators))
                      (user-vals    (getf user :validators)))
                  (if default-vals
-                     (list* :validators (append default-vals user-vals)
+                     (list* :validators
+                            (append (remove-if
+                                     (lambda (default)
+                                       (some (lambda (declared)
+                                               (replaces-validator-p declared default))
+                                             user-vals))
+                                     default-vals)
+                                    user-vals)
                             (plist-remove-keys user '(:validators)))
                      user))))
     ;; Fill in remaining defaults where user didn't specify
     (loop for (key val) on defaults by #'cddr
-          unless (or (eq key :validators) (getf user key))
+          unless (or (eq key :validators)
+                     (not (eq (getf user key absent) absent)))
             do (setf user (list* key val user)))
     user))
 
@@ -96,6 +122,12 @@ key itself is left in the plist so that extract-metadata picks it up."
             (setf p (list* :initarg (intern (symbol-name name) :keyword) p)))
           (cons name p))
         slot-def)))
+
+(defun default-initarg (name options)
+  "OPTIONS, the slot options of NAME, with :initarg added unless they have one."
+  (if (eq (getf options :initarg 'absent) 'absent)
+      (list* :initarg (intern (symbol-name name) :keyword) options)
+      options))
 
 (defun expand-field-type (slot-def)
   "If SLOT-DEF has :field-type, expand it using the registered expander.
@@ -147,7 +179,7 @@ Raw slots (no :field-type, no :foreign-key) pass through unchanged."
                               append (list key val)))
                     (defaults (apply expander name expander-args))
                     (merged (merge-field-options defaults plist consumed-keys)))
-               (cons name merged)))))))))
+               (cons name (default-initarg name merged))))))))))
 
 ;;; ---------------------------------------------------------------
 ;;; Built-in field types
@@ -155,54 +187,44 @@ Raw slots (no :field-type, no :foreign-key) pass through unchanged."
 
 (define-field-type :char (name &key max-length)
   (list :col-type `(:varchar ,max-length)
-        :initarg (intern (symbol-name name) :keyword)
         :validators `((validators:max-length ,max-length))))
 
 (define-field-type :text (name &key)
   (list :col-type :text
-        :initarg (intern (symbol-name name) :keyword)
         :widget :textarea))
 
 (define-field-type :integer (name &key)
-  (list :col-type :integer
-        :initarg (intern (symbol-name name) :keyword)))
+  (list :col-type :integer))
 
 (define-field-type :boolean (name &key)
   (list :col-type :boolean
-        :initarg (intern (symbol-name name) :keyword)
         :widget :checkbox))
 
 (define-field-type :choice (name &key)
-  (list :col-type '(:varchar 50)
-        :initarg (intern (symbol-name name) :keyword)))
+  (list :col-type '(:varchar 50)))
 
 (define-field-type :email (name &key)
   (list :col-type '(:varchar 254)
-        :initarg (intern (symbol-name name) :keyword)
-        :validators '((validators:valid-email))
+        :validators '(validators:valid-email)
         :widget :email))
 
 (define-field-type :slug (name &key)
   (list :col-type '(:varchar 200)
-        :initarg (intern (symbol-name name) :keyword)
         :validators '((validators:matches-pattern "^[a-z0-9-]+$"))))
 
 (define-field-type :url (name &key)
   (list :col-type '(:varchar 2000)
-        :initarg (intern (symbol-name name) :keyword)
         :validators '((validators:matches-pattern "^https?://"))
         :widget :url))
 
 (define-field-type :datetime (name &key)
   (list :col-type :timestamptz
-        :initarg (intern (symbol-name name) :keyword)
         :widget :datetime-local))
 
 (define-field-type :date (name &key)
   (list :col-type :date
-        :initarg (intern (symbol-name name) :keyword)
         :widget :date))
 
 (define-field-type :decimal (name &key precision scale)
-  (list :col-type `(:numeric ,precision ,scale)
-        :initarg (intern (symbol-name name) :keyword)))
+  ;; SXQL takes the arguments as one list: (:numeric (8 2)).
+  (list :col-type `(:numeric (,precision ,scale))))

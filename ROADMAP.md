@@ -3,9 +3,10 @@
 ## Completed
 
 - **Models** -- `define-model`, field-type constructors, metadata registry, introspection API
-- **Validators** -- composable validators, auto-derivation from model metadata
-- **Forms** -- field classes, model-form generation, validation, rendering;
-  POST forms include the CSRF hidden field
+- **Validators** -- composable validators, `define-validator`, per-use
+  messages, auto-derivation from model metadata
+- **Changesets** -- `define-changeset`, strict casting, validation,
+  model-backed saving, render data for your own markup
 - **Admin** -- registry, CRUD views, components, routing, module wrapper;
   restricted to staff users
 - **Simple Scaffolding** -- automates the creation of applications (the full

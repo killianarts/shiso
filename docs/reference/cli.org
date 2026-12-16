@@ -42,6 +42,73 @@ the manual wiring lines you need to add to your app's =.asd= and
 =src/routes.lisp= (the scaffolder deliberately doesn't edit those
 for you).
 
+* Management commands
+
+Your application's binary runs management commands, such as
+=./myapp migrate=. The =shiso= binary doesn't run them, because they need
+your application's code and database. Call =shiso:run-cli= from your
+=main= function to dispatch them.
+
+| =createsuperuser [EMAIL]=                | Create or promote a staff user           |
+| =settings [--changed]=                   | List the settings and their values       |
+| =migrate [--dry-run] [MODEL]...=         | Change the tables to match the models    |
+| =collect-static [--hash] [--target DIR]= | Copy static files into one directory     |
+| =email-queue [--retry-failed] [--send]=  | Show the email queue                     |
+
+** =define-command=  /macro/
+
+#+begin_src lisp
+(shiso:define-command NAME (&key DESCRIPTION USAGE (NEEDS-DB t) ARGS OPTIONS
+                                 (ERROR-TYPE 'error))
+  BODY...)
+#+end_src
+
+Define and register a command. =NAME= is a string or a symbol. A second
+definition with the same name replaces the first.
+
+#+begin_src lisp
+(shiso:define-command "greet"
+    (:description "Greet someone."
+     :usage "[GREETING]..."
+     :needs-db nil
+     :args greetings
+     :options ((name :string "whom to greet" :short-name #\n
+                                             :initial-value "world")
+               (loud :flag "greet in capitals")))
+  (dolist (greeting (or greetings '("Hello")))
+    (let ((line (format nil "~a, ~a!" greeting name)))
+      (write-line (if loud (string-upcase line) line)))))
+#+end_src
+
+#+begin_src bash
+./myapp greet --loud -n Ada Hi
+#+end_src
+
+| =:description= | The text that =--help= shows                                  |
+| =:usage=       | The arguments that =--help= shows                             |
+| =:needs-db=    | When true, connect to the database before the body runs       |
+| =:args=        | A variable to bind to the list of positional arguments        |
+| =:options=     | The command's options                                         |
+| =:error-type=  | The condition type to report; =nil= to leave conditions alone |
+
+Each option is =(VAR TYPE DESCRIPTION &key LONG-NAME SHORT-NAME
+INITIAL-VALUE KEY)=. The body reads the option's value from =VAR=.
+=TYPE= is a =clingon= option type, such as =:flag= or =:string=.
+=LONG-NAME= defaults to the name of =VAR=, and =KEY= to the keyword of
+the same name. =SHORT-NAME= is a character.
+
+When the body signals a condition of =ERROR-TYPE=, the command prints it
+and exits with status 1.
+
+** =register-command=  /function/
+
+#+begin_src lisp
+(shiso:register-command NAME HANDLER &key description usage options (needs-db t))
+#+end_src
+
+The function under =define-command=. =HANDLER= receives the =clingon=
+command object, and =OPTIONS= is a list of =clingon= options.
+
 * =SHISO_HOME= environment variable
 
 Tells the binary where to find the skeleton templates. Defaults to

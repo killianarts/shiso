@@ -23,7 +23,9 @@ myapp/
 
 The module's =static/= directory is detected at compile time and
 registered with the module instance. A request to
-=/static/blog/blog.css= is served from there.
+=/static/blog/blog.css= is served from there. On a machine without that
+directory, Shiso looks for the same path under the current directory,
+relative to the project's root.
 
 ** Production — one =static/= dir at the project root
 
@@ -144,6 +146,12 @@ the new map.
 
 Reverse-proxy =Cache-Control= for hashed vs unversioned paths is
 documented in [[file:deploy.org][how-to: deploy]].
+
+* Paths outside =static/=
+
+The middleware serves only files inside the =static/= directories. It
+ignores a request path that has a =..=, =.= or empty segment, a
+backslash, or a segment that starts with =~=.
 
 * MIME types and caching
 

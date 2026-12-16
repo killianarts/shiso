@@ -103,17 +103,3 @@ For the rare cases that need a full URL (OpenGraph/Twitter meta tags), compose
     (format nil "~a://~a~a" scheme server-name path)))
 
 #+end_src
-
-** debug
-
-Convenience function for printing labeled debug information in the REPL. This
-makes it easier to find among other REPL debug output.))
-
-#+begin_src common-lisp
-(defun debug! (sym)
-  (when (symbolp sym)
-    (format *standard-output* "~%~%=== SHISO DEBUG ===~%~%~a: ~a~%~%" (symbol-name sym) sym))
-  (unless (symbolp sym)
-    (format *standard-output* "~%~%=== SHISO DEBUG ===~%~%~a~%~%" sym)))
-  
-#+end_src
