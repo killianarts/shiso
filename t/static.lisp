@@ -223,3 +223,46 @@
           (assert-true found)
           (assert-true (uiop:file-exists-p found))
           (assert-equal "bar.css" (file-namestring found)))))))
+
+;;; Paths that lead out of the static directories -----------------------------
+
+(defun static-status (path &rest options)
+  "The status of PATH from the static middleware made with OPTIONS, or
+:PASSED-ON when it serves no file."
+  (let* ((app (apply #'shiso/static:make-static-middleware
+                     (lambda (env) (declare (ignore env)) :passed-on)
+                     options))
+         (response (funcall app (list :request-method :get
+                                      :request-uri path
+                                      :path-info path
+                                      :query-string ""
+                                      :headers (make-hash-table :test 'equal)))))
+    (if (consp response) (first response) response)))
+
+(define-test static-middleware-stays-inside-its-roots ()
+  (with-clean-static-state
+    (with-temp-dir (dir)
+      (let ((project (merge-pathnames "static/" dir))
+            (module (merge-pathnames "modstatic/" dir))
+            (secret (merge-pathnames "secret.txt" dir)))
+        (write-text (merge-pathnames "a.txt" project) "a")
+        (write-text (merge-pathnames "b.txt" module) "b")
+        (write-text secret "secret")
+        ;; A logical host, such as SBCL's SYS, that leads to SECRET.
+        (setf (logical-pathname-translations "SHISOTEST")
+              `(("**;*.*.*" ,(merge-pathnames "**/*.*" dir))))
+        (flet ((status (path)
+                 (static-status path :project-root project
+                                     :module-roots `(("mod" . ,module)))))
+          (assert-eql 200 (status "/static/a.txt"))
+          (assert-eql 200 (status "/static/mod/b.txt"))
+          (dolist (path (list "/static/../secret.txt"
+                              "/static/mod/../secret.txt"
+                              (format nil "/static/~A" (namestring secret))
+                              (format nil "/static/mod/~A" (namestring secret))
+                              "/static/\\.\\./secret.txt"
+                              "/static/~/.profile"
+                              "/static/mod/~/.profile"
+                              "/static/SHISOTEST:SECRET.TXT"
+                              "/static/mod/SHISOTEST:SECRET.TXT"))
+            (assert-eq :passed-on (status path) path)))))))
