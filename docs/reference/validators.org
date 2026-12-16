@@ -3,21 +3,90 @@
 
 Package: =shiso/validators=.
 
-A validator is a one-argument function returning =NIL= on success or
-a string on failure. Use designators in the =:validators= lists of
-model slots and [[file:changesets.org][changeset]] fields.
+A validator is a one-argument function. It returns =NIL= when the value
+is valid, and an error string when it is not. Put validator designators
+in the =:validators= lists of model slots and
+[[file:changesets.org][changeset]] fields.
+
+Use [[*=define-validator=  /macro/][=define-validator=]] to write your own.
 
 * Designator forms
 
-| =SYM=          | =(fdefinition SYM)= must be a one-arg validator              |
-| =(FACTORY ARG*)= | =(fdefinition FACTORY)= is called on =ARG…= to /produce/ the validator function |
-| =#'fn=         | The function itself                                          |
+| =SYM=                  | =(fdefinition SYM)= is the validator                      |
+| =(SYM :message STRING)= | The validator =SYM=, with your message                    |
+| =(FACTORY ARG*)=       | Calling =FACTORY= on =ARG…= returns the validator         |
+| =#'fn=                 | The function itself                                       |
 
-The resolver lives in =resolve-validator=:
+=resolve-validator= turns a designator into a function:
 
 #+begin_src lisp
 (shiso/validators:resolve-validator '(max-length 200))
 ;; => #<FUNCTION (LAMBDA (VALUE)…)>
+#+end_src
+
+* Your own message
+
+Add =:message= to any validator in a =:validators= list:
+
+#+begin_src lisp
+(shiso:define-changeset signup
+    ((email :type :email
+            :validators ((shiso:valid-email :message "Enter your work email.")))
+     (password :widget :password
+               :validators ((shiso:min-length 12 :message "Use a longer password.")))))
+#+end_src
+
+A validator with your message replaces the one of the same name that the
+field's type or options imply. The check runs once.
+
+Shiso translates a message that is a Fluent message ID. The catalog entry
+can use the validator's arguments, such as ={ $n }= for =min-length=. If
+no catalog has the ID, the ID itself is the message. =:message nil= keeps
+the default message.
+
+=(SYM :message STRING)= also works with a one-argument function that you
+wrote with =defun=. A factory accepts =:message= only if
+=define-validator= defined it.
+
+In =define-model=, a =:message= validator replaces the one from
+=:field-type=. A =max-length= replaces the type's limit, and it can't be
+larger than the column. A =matches-pattern= replaces the type's check only when the
+pattern is the same. Otherwise, both checks run.
+
+A message applies to the validator's check. Text that does not fit the
+field's type, such as an unknown choice, gets the casting error instead.
+In a changeset, a blank field runs no validators. A blank required field
+uses the message of its =not-blank=, if you declare one.
+
+* Contradictions
+
+Shiso signals =shiso:validator-contradiction= for a field whose validators can't
+work. The error names the field and the validator. Shiso checks for three
+mistakes:
+
+- *Over the column size.* A =max-length=, =min-length= or =:max-length= is
+  larger than the =N= of a =(:varchar N)= column.
+- *Impossible bounds.* A =min-length= is larger than the =max-length=, or a
+  =min-value= is larger than the =max-value=. Equal bounds are valid.
+- *Wrong type.* The validator's =:type= and the field's type share no
+  values, such as =min-value= on text.
+
+=define-model= checks a model when it loads. A changeset checks its fields
+on each =cast=, as [[file:changesets.org][Reference: changesets]] describes.
+
+The type check covers the text, email, integer, decimal, boolean, date and
+datetime types. It skips choice fields, column types that Shiso doesn't know, and
+types of your own. A model also skips it for a widget of your own.
+
+=define-model= can only check a validator that is already defined. Define
+your validators before the models that use them.
+
+=validator-value-type= returns the =:type= of a validator designator, or
+=NIL=:
+
+#+begin_src lisp
+(shiso/validators:validator-value-type '(min-value 1)) ; => NUMBER
+(shiso/validators:validator-value-type 'not-blank)     ; => NIL
 #+end_src
 
 * =run-validators=  /function/
@@ -31,6 +100,8 @@ list means all passed.
 
 * Built-ins
 
+Each factory also accepts =:message=.
+
 ** =not-blank=  /function/
 
 #+begin_src lisp
@@ -40,80 +111,121 @@ list means all passed.
 =NIL=, the empty string and whitespace-only strings fail. =0= passes.
 Changesets use its message for blank required fields.
 
-The returned string goes through =shiso:translate= (id
-=validators-not-blank=) with the English sentence as =:default=.
-Under =with-locale= a catalog can replace it. See
-[[file:i18n.org][i18n]].
+Each built-in message has a Fluent ID, such as =validators-not-blank=,
+and an English default. Under =with-locale=, a catalog can replace it.
+See [[file:i18n.org][i18n]].
 
 ** =max-length=  /factory/
 
 #+begin_src lisp
-(shiso/validators:max-length N) => validator
+(shiso/validators:max-length N &key message) => validator
 #+end_src
 
-Rejects strings longer than =N=.
+Rejects strings longer than =N=. Non-string values pass.
 
 ** =min-length=  /factory/
 
-Rejects strings shorter than =N=. A changeset runs no validators on a
-blank field.
+Rejects strings shorter than =N=. Non-string values pass.
 
 ** =min-value=, =max-value=  /factories/
 
-For numeric fields.
+Reject numbers below or above =N=. Other values pass. A limit such as
+=9.99= means exactly 9.99, not the nearest binary floating-point number.
 
 ** =matches-pattern=  /factory/
 
 #+begin_src lisp
-(shiso/validators:matches-pattern REGEX) => validator
+(shiso/validators:matches-pattern REGEX &key message) => validator
 #+end_src
 
-Uses CL-PPCRE. Non-string values pass (be combined with
-=not-blank= for "required and matches").
+Uses CL-PPCRE. Non-string values pass, so combine it with =not-blank=
+for "required and matches".
 
 ** =valid-email=  /function/
 
-A simple regex check; not RFC 5322. Sufficient for typo-catching.
+A basic format check, not RFC 5322. It catches typing mistakes.
 
 ** =one-of=  /factory/
 
 #+begin_src lisp
-(shiso/validators:one-of CHOICES) => validator
+(shiso/validators:one-of CHOICES &key message) => validator
 #+end_src
 
 Asserts =VALUE= is =member= of =CHOICES= (under =equal=). Changesets
 apply it to fields that have =:choices=.
 
-* Writing your own
+* =define-validator=  /macro/
 
 #+begin_src lisp
-(defun even-only (value)
-  (when (and (numberp value) (oddp value))
-    "Must be an even number."))
-
-;; in a model
-(shiso:define-model widget
-    ((count :field-type :integer :validators (even-only))))
-
-;; in a changeset
-(shiso:define-changeset order
-    ((count :type :integer :validators (even-only))))
+(shiso:define-validator NAME (VALUE PARAMETER*)
+  [DOCSTRING]
+  [:type TYPE]
+  [:let ((VARIABLE FORM)*)]
+  [:message-id ID]
+  [:i18n-args (KEY FORM ...)]
+  [:message MESSAGE]
+  BODY...)
 #+end_src
 
-Factories work the same way — return a closure that closes over the
-parameter:
+The value is *valid when the body returns true*. When the body returns
+=NIL=, the validator returns the error message.
+
+** Without parameters
+
+=NAME= is the validator itself:
 
 #+begin_src lisp
-(defun starts-with (prefix)
-  (lambda (value)
-    (when (and (stringp value)
-               (not (alexandria:starts-with-subseq prefix value)))
-      (format nil "Must start with ~S." prefix))))
+(shiso:define-validator even-number (value)
+  :type integer
+  :message "Must be even."
+  (evenp value))
+
+(even-number 2) ; => NIL
+(even-number 3) ; => "Must be even."
+
+(shiso:define-changeset order
+    ((count :type :integer :validators (even-number))))
+#+end_src
+
+** With parameters
+
+=NAME= is a factory. It takes the parameters and =:message=, and returns
+a validator:
+
+#+begin_src lisp
+(shiso:define-validator starts-with (value prefix)
+  :type string
+  :message-id "starts-with"
+  :i18n-args (:prefix prefix)
+  :message (format nil "Must start with ~S." prefix)
+  (eql 0 (search prefix value)))
 
 (shiso:define-model post
     ((slug :field-type :slug
            :validators ((starts-with "post-")))))
 #+end_src
+
+The parameters after =VALUE= can use =&key=. Use =&key= in place of
+=&optional= and =&rest=. Do not declare a =:message= parameter.
+
+** Options
+
+| =:type=       | Check only values of this type; other values pass              |
+| =:let=        | Bindings that are made once, such as a compiled regex          |
+| =:message-id= | Fluent message ID of the error                                 |
+| =:i18n-args=  | Fluent arguments, such as =(:prefix prefix)=                   |
+| =:message=    | Error to use when no catalog has one; evaluated when it's used |
+
+A field that can never hold the =:type= is a
+[[*Contradictions][contradiction]].
+
+Without =:type=, the body checks every value, including =NIL=. Without
+=:message= and =:message-id=, the error is "Enter a valid value."
+
+=:let= runs when =NAME= is defined. For a factory, it runs on each call
+of the factory, not for each value.
+
+An unknown option is a compile-time error.
 
 * See also
 

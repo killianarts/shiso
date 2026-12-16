@@ -46,11 +46,11 @@ auto-derives readers and writers using a =<MODEL-NAME>-= conc-name
 Example:
 
 #+begin_src lisp
-(shiso:define-model user
+(shiso:define-model account
     ((email :field-type :email)
      (password-hash :field-type :text :editablep nil)
      (is-active :field-type :boolean :default t))
-  (:table-name "shiso_user")
+  (:table-name "accounts")
   (:unique-keys email))
 #+end_src
 
@@ -86,13 +86,13 @@ See [[../explanation/model-metadata.org][explanation: model metadata]] for the f
 
 When a slot has no explicit =:reader=/=:writer=/=:accessor=, Mito's
 metaclass interns one in the current package using the class's
-conc-name. For =(define-model user ((email …)))= in package
+conc-name. For =(define-model account ((email …)))= in package
 =myapp/models= you get:
 
 | Function                 | Lives in            |
 |--------------------------+---------------------|
-| =myapp/models:user-email= | =myapp/models=     |
-| =(setf myapp/models:user-email)= | =myapp/models= |
+| =myapp/models:account-email= | =myapp/models=     |
+| =(setf myapp/models:account-email)= | =myapp/models= |
 
 Export the names you want callers to use. To opt out, supply an
 explicit =:accessor= / =:reader= / =:writer=. To change the prefix,
@@ -114,11 +114,16 @@ Registered via =define-field-type=. The built-ins:
 | =:url=      | =(:varchar 2000)= | =:initarg :NAME=, =matches-pattern "^https?://"=, =:widget :url= |
 | =:datetime= | =:timestamptz=    | =:initarg :NAME=, =:widget :datetime-local=                 |
 | =:date=     | =:date=           | =:initarg :NAME=, =:widget :date=                           |
-| =:decimal=  | =(:numeric P S)=  | =:initarg :NAME= (requires =:precision=, =:scale=)          |
+| =:decimal=  | =(:numeric (P S))=  | =:initarg :NAME= (requires =:precision=, =:scale=)          |
 
 User-provided slot options /win/ over the field-type defaults,
 except =:validators=, where the defaults are /prepended/ to your
-list so both run.
+list so both run. A validator with its own =:message= can replace a
+default instead. See [[file:validators.org][Reference: validators]].
+
+=define-model= signals an error for validators that can't work, such as a
+=max-length= larger than the column. See
+[[file:validators.org][contradictions]].
 
 ** Foreign keys (=:foreign-key=)
 
@@ -231,7 +236,9 @@ Hash table from model name symbol → =model-metadata=. Inspectable:
 
 Mostly internal — called by =define-model='s expansion. Signals a
 continuable error if a /different/ symbol with the same name string
-is already registered (model names are application-global).
+is already registered (model names are application-global). It signals
+=validator-contradiction= for validators that contradict a field, and
+then registers nothing.
 
 ** =get-model-name=  /function/
 
@@ -311,14 +318,16 @@ You won't typically build these by hand — =define-model= does.
 
 * Worked examples
 
-** A =user= model (authentication)
+** An =account= model (authentication)
 
-The canonical shape used by =shiso/auth=:
+=shiso/auth= registers its own =user= model, and model names are unique
+across an application. Give yours another name. This one has the same
+shape:
 
 #+begin_src lisp
-(in-package #:myapp/users)
+(in-package #:myapp/accounts)
 
-(shiso:define-model user
+(shiso:define-model account
     ((email :field-type :email
             :verbose-name "Email"
             :help-text "Used as the login identifier.")
@@ -335,7 +344,7 @@ The canonical shape used by =shiso/auth=:
      (last-login-at :field-type (or :datetime :null)
                     :editablep nil
                     :verbose-name "Last login"))
-  (:table-name "users")
+  (:table-name "accounts")
   (:unique-keys email))
 #+end_src
 
@@ -349,9 +358,9 @@ Worth noting:
   set until the first successful login.
 - =(:unique-keys email)= enforces email uniqueness at the SQL level.
 
-Accessors (=user-email=, =user-password-hash=, =user-is-active=,
-=user-is-staff=, =user-last-login-at=, and the matching =setf=
-functions) are auto-interned in =myapp/users=.
+Accessors (=account-email=, =account-password-hash=, =account-is-active=,
+=account-is-staff=, =account-last-login-at=, and the matching =setf=
+functions) are auto-interned in =myapp/accounts=.
 
 ** An e-commerce =product= model
 
@@ -401,7 +410,7 @@ slots:
 #+begin_src lisp
 (in-package #:hotel/models)
 
-(shiso:define-model room
+(shiso:define-model hotel-room
     ((room-number :field-type :char :max-length 10
                   :verbose-name "Room number")
      (floor :field-type :integer)

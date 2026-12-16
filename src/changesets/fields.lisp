@@ -36,7 +36,8 @@
    #:choice-value-string
    ;; Validators
    #:field-validator-list
-   #:validator-name))
+   #:validator-name
+   #:check-field))
 
 (in-package #:shiso/changesets/fields)
 
@@ -248,6 +249,41 @@ CAST-FIELD-VALUE method for it." type (changeset-field-name field)))
         (car choice)
         (reject-as "validators-invalid-choice" "Select a valid choice."))))
 
+(defparameter *decimal-scanner*
+  (cl-ppcre:create-scanner "^[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)\\z"))
+
+(defun parse-decimal (text)
+  "The exact rational that TEXT, a match of *DECIMAL-SCANNER*, spells."
+  (let* ((unsigned (string-left-trim "+-" text))
+         (point (position #\. unsigned))
+         (fraction (if point (subseq unsigned (1+ point)) ""))
+         (digits (concatenate 'string "0" (subseq unsigned 0 point) fraction))
+         (number (/ (parse-integer digits) (expt 10 (length fraction)))))
+    (if (char= (char text 0) #\-) (- number) number)))
+
+(defun reject-decimal ()
+  (reject-as "validators-invalid-decimal" "Enter a number."))
+
+(defmethod cast-field-value ((type (eql :decimal)) raw field)
+  (declare (ignore field))
+  (let ((number
+          (typecase raw
+            (rational raw)
+            (float (internal:exact-number raw))
+            (string (let ((text (trim raw)))
+                      ;; The length limit keeps the arithmetic cheap, and
+                      ;; admits any float in plain notation.
+                      (if (and (<= (length text) 400)
+                               (cl-ppcre:scan *decimal-scanner* text))
+                          (parse-decimal text)
+                          (reject-decimal))))
+            (t (reject-decimal)))))
+    ;; An infinity has no rational. SQLite traps on a float past 64 bits,
+    ;; so the limit stays well inside them.
+    (if (and (rationalp number) (< (abs number) (expt 10 18)))
+        number
+        (reject-decimal))))
+
 (defparameter *date-scanner*
   (cl-ppcre:create-scanner
    "^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\\.([0-9]{1,9}))?)?(Z|[+-][0-9]{2}:?[0-9]{2})?)?\\z")
@@ -338,3 +374,28 @@ Required fields need none: validation reports a blank one itself."
         (imply 'val:one-of
                (list 'val:one-of (mapcar #'car (changeset-field-choices field))))))
     (append (nreverse implied) declared)))
+
+(defun field-value-type (field)
+  "The Lisp type of FIELD's cast values, or NIL for a choice or a type of
+your own."
+  (case (changeset-field-type field)
+    ((:string :text :email) 'string)
+    (:integer 'integer)
+    (:decimal 'rational)
+    (:boolean 'boolean)
+    ((:date :datetime) 'local-time:timestamp)))
+
+(defun check-field (field place &key (declared (changeset-field-validators field))
+                                     column-length (check-type t))
+  "Signal VALIDATOR-CONTRADICTION when the validators of FIELD cannot work,
+and return FIELD otherwise. PLACE is (field kind owner), for the error. DECLARED is
+the validators that the changeset itself lists. COLUMN-LENGTH is the size of
+the model column. CHECK-TYPE is false when the field's type is a guess."
+  (let ((limit (and (changeset-field-max-length field)
+                    (list (list :max-length (changeset-field-max-length field))))))
+    (when check-type
+      (val:check-value-type place declared (field-value-type field)))
+    (val:check-column-length place (append limit declared) column-length)
+    (val:check-bounds place (append (and (string-field-p field) limit)
+                                    (field-validator-list field))))
+  field)

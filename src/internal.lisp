@@ -18,6 +18,9 @@
    #:format-utc-timestamp
    #:format-datetime-local
    #:humanize-symbol
+   ;; Numbers
+   #:exact-number
+   #:format-decimal
    ;; Logging
    #:write-log))
 
@@ -121,6 +124,44 @@ ENV, or NIL. Handles both hash-table and plist :headers representations."
   (string-capitalize
    (substitute #\Space #\-
                (string-downcase (symbol-name symbol)))))
+
+;;; Numbers -------------------------------------------------------------------
+
+(defun exact-number (number)
+  "NUMBER as the rational that its digits spell: a float such as 9.99 becomes
+999/100. An infinity or a NaN, and any other number, is returned as it is."
+  (or (and (floatp number)
+           (ignore-errors
+            (and (<= (- most-positive-double-float) number most-positive-double-float)
+                 (rationalize number))))
+      number))
+
+(defun format-ratio (number)
+  "The rational NUMBER in plain decimal notation. A fraction that never ends
+stops after 30 digits."
+  (multiple-value-bind (whole fraction) (truncate (abs number))
+    (with-output-to-string (out)
+      (when (minusp number)
+        (write-char #\- out))
+      (format out "~D" whole)
+      (unless (zerop fraction)
+        (write-char #\. out)
+        (loop repeat 30
+              until (zerop fraction)
+              do (multiple-value-bind (digit rest) (truncate (* fraction 10))
+                   (format out "~D" digit)
+                   (setf fraction rest)))))))
+
+(defun format-decimal (number)
+  "The real NUMBER in plain decimal notation, such as \"12.5\". A float gets
+the fewest digits that read back as the same float."
+  (cond ((not (floatp number)) (format-ratio number))
+        ;; An infinity or a NaN has no digits.
+        ((not (rationalp (exact-number number))) (princ-to-string number))
+        (t (let ((text (format nil "~F" number)))
+             (if (find #\. text)
+                 (string-right-trim "." (string-right-trim "0" text))
+                 text)))))
 
 ;;; Logging -------------------------------------------------------------------
 

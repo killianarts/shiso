@@ -20,6 +20,10 @@
   (:import-from #:shiso/models/registry
                 #:*model-registry*
                 #:register-model
+                #:nullable-col-type-p
+                #:unwrap-col-type
+                #:column-value-type
+                #:column-length
                 #:get-model-name
                 #:model-fields
                 #:model-field
@@ -69,6 +73,11 @@
    #:*model-registry*
    #:register-model
    #:get-model-name
+   ;; Column types
+   #:nullable-col-type-p
+   #:unwrap-col-type
+   #:column-value-type
+   #:column-length
    ;; Introspection
    #:model-fields
    #:model-field

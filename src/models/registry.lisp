@@ -1,11 +1,17 @@
 (defpackage #:shiso/models/registry
   (:use #:cl)
   (:local-nicknames (#:meta #:shiso/models/metadata)
-                    (#:internal #:shiso/internal))
+                    (#:internal #:shiso/internal)
+                    (#:val #:shiso/validators))
   (:export
    ;; Registry
    #:*model-registry*
    #:register-model
+   ;; Column types
+   #:nullable-col-type-p
+   #:unwrap-col-type
+   #:column-value-type
+   #:column-length
    ;; Introspection -- model level
    #:model-fields
    #:model-field
@@ -34,10 +40,72 @@
 and other string-driven callers (e.g. URL segments) find a model without
 knowing which package its name symbol lives in.")
 
+;;; ----------------------------------------------------------------------
+;;; Column types.
+
+(defun nullable-col-type-p (col-type)
+  (and (consp col-type)
+       (eq (first col-type) 'or)
+       (member :null (rest col-type))
+       t))
+
+(defun unwrap-col-type (col-type)
+  "COL-TYPE without its (or ... :null) wrapper."
+  (if (nullable-col-type-p col-type)
+      (find-if-not (lambda (x) (eq x :null)) (rest col-type))
+      col-type))
+
+(defun column-value-type (col-type)
+  "The Lisp type of the values that a COL-TYPE column holds, or NIL when
+Shiso does not know the column type."
+  (let* ((inner (unwrap-col-type col-type))
+         (name (if (consp inner) (first inner) inner)))
+    (case name
+      ((:varchar :text) 'string)
+      ((:integer :int :bigint :smallint :serial :bigserial) 'integer)
+      ((:numeric :decimal :float :double :double-precision :real) 'rational)
+      (:boolean 'boolean)
+      ((:date :timestamp :timestamptz :datetime) 'local-time:timestamp))))
+
+(defun column-length (col-type)
+  "The N of a (:varchar N) column, or NIL."
+  (let ((inner (unwrap-col-type col-type)))
+    (and (consp inner)
+         (eq (first inner) :varchar)
+         (integerp (second inner))
+         (second inner))))
+
+;;; ----------------------------------------------------------------------
+;;; Registry.
+
+(defun model-value-type (field)
+  "The Lisp type that the validators of the model FIELD check, or NIL."
+  (case (meta:slot-metadata-widget field)
+    (:email 'string)
+    ((nil :textarea :checkbox :url :password :hidden :number :date
+      :datetime-local :text-input :select)
+     (column-value-type (meta:slot-metadata-col-type field)))
+    ;; A widget of your own may give the field another type in a changeset.
+    (t nil)))
+
+(defun check-model-field (model field)
+  "Signal VALIDATOR-CONTRADICTION when the validators of FIELD cannot work."
+  (let ((validators (meta:slot-metadata-validators field))
+        (place (list (meta:slot-metadata-name field) "model" model)))
+    (unless (meta:slot-metadata-choices field)
+      (val:check-value-type place validators (model-value-type field)))
+    (val:check-column-length
+     place validators (column-length (meta:slot-metadata-col-type field)))
+    (val:check-bounds place validators)))
+
 (defun register-model (name class fields)
   "Register a model's metadata.  Called by the define-model expansion.
 Model names must be unique across packages: registering a different symbol
-with the same name signals a continuable error."
+with the same name signals a continuable error. Validators that contradict
+their field signal VALIDATOR-CONTRADICTION."
+  ;; Before anything is stored, so a rejected model is not half registered.
+  (dolist (field fields)
+    (check-model-field name field))
   (let ((existing (gethash (symbol-name name) *model-name-index*)))
     (when (and existing
                (not (eq existing name))

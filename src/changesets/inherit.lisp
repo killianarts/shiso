@@ -11,25 +11,14 @@
 
 ;;;; Changeset fields from DEFINE-MODEL metadata.
 
-(defun nullable-col-type-p (col-type)
-  (and (consp col-type)
-       (eq (first col-type) 'or)
-       (member :null (rest col-type))
-       t))
-
-(defun unwrap-col-type (col-type)
-  "COL-TYPE without its (or ... :null) wrapper."
-  (if (nullable-col-type-p col-type)
-      (find-if-not (lambda (x) (eq x :null)) (rest col-type))
-      col-type))
-
 (defun col-type-field-type (col-type)
   "The changeset field type for the Mito COL-TYPE."
-  (let* ((inner (unwrap-col-type col-type))
+  (let* ((inner (models:unwrap-col-type col-type))
          (name (if (consp inner) (first inner) inner)))
     (case name
       (:text :text)
       ((:integer :int :bigint :smallint :serial :bigserial) :integer)
+      ((:numeric :decimal :float :double :double-precision :real) :decimal)
       (:boolean :boolean)
       (:date :date)
       ((:timestamp :timestamptz :datetime) :datetime)
@@ -39,7 +28,7 @@
   "The field options that the model field META of MODEL-NAME implies."
   (let* ((name (models:field-name meta))
          (col-type (models:field-col-type meta))
-         (inner (unwrap-col-type col-type))
+         (inner (models:unwrap-col-type col-type))
          (widget (models:field-widget meta))
          (choices (models:field-choices meta))
          (type (cond (choices :choice)
@@ -59,7 +48,7 @@
           :help-text help
           :help-id (when help (i18n:message-id model-name name "help"))
           :model-slot name
-          :nullablep (nullable-col-type-p col-type))))
+          :nullablep (models:nullable-col-type-p col-type))))
 
 (defun merge-options (inherited override)
   "Lay the field options OVERRIDE over the INHERITED ones of a model field.
@@ -89,13 +78,29 @@ rest are added. :MAX-LENGTH also replaces an inherited MAX-LENGTH validator."
 (defun named-p (name names)
   (and (member name names :test #'string=) t))
 
-(defun model-changeset-fields (model-name &key fields exclude specs)
+(defun check-model-field (field meta override place)
+  "Check FIELD, built from the model field META and the OVERRIDE options."
+  (let ((col-type (models:field-col-type meta)))
+    (fields:check-field
+     field place
+     ;; DEFINE-MODEL has checked the model's own validators.
+     :declared (getf override :validators)
+     :column-length (models:column-length col-type)
+     ;; An unknown column type becomes :STRING only for want of better.
+     :check-type (or (getf override :type)
+                     (fields:widget-type (models:field-widget meta))
+                     (models:column-value-type col-type)))))
+
+(defun model-changeset-fields (model-name &key fields exclude specs changeset)
   "Return the changeset fields for MODEL-NAME.
 
 FIELDS and EXCLUDE list model field names; NIL FIELDS means every editable
 one. SPECS is a list of (name . options) declarations: each overrides the
 model field of that name, or adds a virtual field. Signal an error for a
-name the model does not have, so a typo cannot expose an excluded field."
+name the model does not have, so a typo cannot expose an excluded field.
+CHANGESET, the name of the definition, is for error messages.
+
+Signal VALIDATOR-CONTRADICTION for validators that cannot work."
   (let ((metas (or (models:model-fields model-name)
                    (error "No model named ~A is registered." model-name)))
         (virtual-names (loop for (name . options) in specs
@@ -111,6 +116,8 @@ name the model does not have, so a typo cannot expose an excluded field."
       (check exclude :exclude))
     (let ((wanted (mapcar #'symbol-name fields))
           (unwanted (mapcar #'symbol-name exclude))
+          (kind (if changeset "changeset" "a changeset for model"))
+          (owner (or changeset model-name))
           (used '()))
       (append
        (loop for meta in metas
@@ -126,10 +133,14 @@ name the model does not have, so a typo cannot expose an excluded field."
                                 (not (named-p name unwanted)))))
                collect (progn
                          (when spec (push spec used))
-                         (apply #'fields:make-changeset-field
-                                (models:field-name meta)
-                                (merge-options (model-field-options model-name meta)
-                                               (rest spec)))))
+                         (check-model-field
+                          (apply #'fields:make-changeset-field
+                                 (models:field-name meta)
+                                 (merge-options (model-field-options model-name meta)
+                                                (rest spec)))
+                          meta (rest spec) (list (models:field-name meta) kind owner))))
        (loop for spec in specs
              unless (member spec used)
-               collect (apply #'fields:make-changeset-field spec))))))
+               collect (fields:check-field
+                        (apply #'fields:make-changeset-field spec)
+                        (list (first spec) kind owner)))))))

@@ -35,7 +35,7 @@ It renders no HTML: you write the markup, using plain data from
 
 ** Field options
 
-| =:type=                 | =:string= (default), =:text=, =:email=, =:integer=, =:boolean=, =:choice=, =:date=, =:datetime= |
+| =:type=                 | =:string= (default), =:text=, =:email=, =:integer=, =:decimal=, =:boolean=, =:choice=, =:date=, =:datetime= |
 | =:requiredp=            | =T= by default, except for =:boolean=                              |
 | =:max-length=           | Longest allowed text                                               |
 | =:choices=              | List of values or =(value . "Label")= pairs; sets the type to =:choice= |
@@ -147,9 +147,24 @@ Shiso handles each field in three steps:
 
 1. *Cast.* Convert the text to the field's type. Text that does not fit
    becomes a field error.
-2. *Check.* A blank required field gets "This field is required." A blank
-   field runs no validators. Otherwise, the validators run.
+2. *Check.* A blank required field gets "This field is required", or the
+   message of its declared =not-blank=. A blank field runs no other
+   validators. Otherwise, the validators run.
 3. *Compare.* Your =:clean= body or method runs.
+
+** Contradicting validators
+
+=cast= and =make-model-changeset= signal =validator-contradiction= when a
+field's validators can't work. The error appears when you create the
+changeset, not when you define it. See
+[[file:validators.org][Reference: validators]].
+
+A model-backed field can tighten its column's limit, such as
+=:max-length 5= on =(:varchar 40)=. It can't raise it.
+
+Shiso checks the types of the validators that the changeset lists. It does
+not check the model's own validators again when you change a field's
+=:type=.
 
 ** Casting rules
 
@@ -158,10 +173,20 @@ Shiso handles each field in three steps:
 | =:string=, =:email= | Any text, trimmed                                  | String                |
 | =:text=      | Any text, trimmed, with =LF= line endings                | String                |
 | =:integer=   | Digits with an optional sign, within 64 bits             | Integer               |
+| =:decimal=   | Digits with an optional sign and decimal point           | Exact rational        |
 | =:boolean=   | Anything; ="false"=, ="0"=, ="off"= and ="no"= are false | =T= or =NIL=          |
 | =:choice=    | A declared choice; never interns the text                | The declared value    |
 | =:date=      | =YYYY-MM-DD=                                             | =local-time:timestamp= |
 | =:datetime=  | A date, with an optional time and offset                 | =local-time:timestamp= |
+
+A =:decimal= value is exact: ="19.99"= becomes =1999/100=. Input can be
+up to 400 characters long, and the number must be smaller than 10^18. A model's numeric, decimal and floating-point
+columns use this type. Shiso shows their values in plain notation, such
+as =19.99=.
+
+The database decides the precision. SQLite ignores =P= and =S= in
+=NUMERIC(P, S)=, so it keeps every decimal place. PostgreSQL rounds extra
+places and rejects a number that is too large.
 
 Shiso never trims a =:password= widget's value. A time without an offset
 is in =local-time:*default-timezone*=.

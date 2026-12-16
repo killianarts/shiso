@@ -353,3 +353,22 @@ its table in a fresh database."
           (assert-true (shiso/auth/user:user-is-staff stored))
           (assert-false (shiso/auth/user:user-is-active stored))
           (assert-true (shiso/auth/user:check-password stored "secretpass1")))))))
+
+(shiso:define-changeset admin-decimal-step-changeset
+    ((price :type :decimal)
+     (rate :type :decimal :widget :number)))
+
+(define-test admin-decimal-step-only-on-number-widget ()
+  (let* ((changeset (shiso:cast 'admin-decimal-step-changeset))
+         (price-html (almighty-html:render-to-string
+                      (almighty-html:</>
+                       (shiso/admin/components:ac-admin-field
+                        :field (shiso:field-context changeset 'price)))))
+         (rate-html (almighty-html:render-to-string
+                     (almighty-html:</>
+                      (shiso/admin/components:ac-admin-field
+                       :field (shiso:field-context changeset 'rate))))))
+    (assert-true (search "type=\"text\"" price-html))
+    (assert-false (search "step=" price-html))
+    (assert-true (search "type=\"number\"" rate-html))
+    (assert-true (search "step=\"any\"" rate-html))))

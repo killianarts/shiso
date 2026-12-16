@@ -8,6 +8,7 @@ validators-valid-email = Enter a valid email address.
 validators-one-of = Must be one of: { $choices }.
 validators-invalid-value = Enter a valid value.
 validators-invalid-integer = Enter a whole number.
+validators-invalid-decimal = Enter a number.
 validators-invalid-date = Enter a valid date.
 validators-invalid-datetime = Enter a valid date and time.
 validators-invalid-choice = Select a valid choice.

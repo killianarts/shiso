@@ -3,7 +3,8 @@
 ## Completed
 
 - **Models** -- `define-model`, field-type constructors, metadata registry, introspection API
-- **Validators** -- composable validators, auto-derivation from model metadata
+- **Validators** -- composable validators, `define-validator`, per-use
+  messages, auto-derivation from model metadata
 - **Changesets** -- `define-changeset`, strict casting, validation,
   model-backed saving, render data for your own markup
 - **Admin** -- registry, CRUD views, components, routing, module wrapper;

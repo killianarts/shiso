@@ -112,9 +112,12 @@ table.admin-table { width: 100%; border-collapse: collapse; }
            :for id := (mito:object-id item)
            :for cells := (loop :for col :in columns
                                :for val := (if (slot-boundp item col)
-                                               (if (typep (slot-value item col) 'local-time:timestamp)
-                                                   (internal:format-datetime-local (slot-value item col))
-                                                   (slot-value item col))
+                                               (typecase (slot-value item col)
+                                                 (local-time:timestamp
+                                                  (internal:format-datetime-local (slot-value item col)))
+                                                 ((or float ratio)
+                                                  (internal:format-decimal (slot-value item col)))
+                                                 (t (slot-value item col)))
                                                "")
                                :collect (ah:</> (td (princ-to-string val))))
            ;; TODO Consider making a convenience function for mito that returns
@@ -183,8 +186,12 @@ table.admin-table { width: 100%; border-collapse: collapse; }
        (ah:</> (input :type (input-type widget) :name name :id name
                  :value value
                  :maxlength max-length
-                 ;; Without a step, browsers reject a time with seconds.
-                 :step (when (eq widget :datetime-local) "1")))))))
+                 ;; Without a step, browsers reject a time with seconds, and
+                 ;; a number with a fraction.
+                 :step (cond ((eq widget :datetime-local) "1")
+                             ((and (eq widget :number)
+                                   (eq (getf field :type) :decimal))
+                              "any"))))))))
 
 (ah:define-component ac-admin-field (&key field children)
   "One field with its label, help text and errors."

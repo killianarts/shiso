@@ -273,6 +273,8 @@
                 #:register-widget-type)
 
   (:import-from #:shiso/validators
+                #:define-validator
+                #:validator-contradiction
                 #:not-blank
                 #:max-length
                 #:min-length
@@ -543,6 +545,8 @@
    #:register-widget-type
 
    ;; Validators
+   #:define-validator
+   #:validator-contradiction
    #:not-blank
    #:max-length
    #:min-length

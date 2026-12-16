@@ -476,6 +476,288 @@
     (assert-error 'error (cs:make-model-changeset 'book-record :fields '(titel)))))
 
 ;;; ----------------------------------------------------------------------
+;;; Custom validators and per-use messages.
+
+(shiso:define-validator company-address (value)
+  :type string
+  :message "Use your company address."
+  (search "@example.com" value))
+
+(cs:define-changeset message-changeset
+    ((name :max-length 10
+           :validators ((shiso:not-blank :message "Tell us your name.")
+                        (shiso:max-length 10 :message "Too long.")))
+     (email :type :email
+            :validators ((shiso:valid-email :message "Work email only.")))
+     (work :requiredp nil :validators (company-address))
+     (code :requiredp nil
+           :validators ((shiso:min-length 3 :message "Too short.")))))
+
+(define-test changeset-uses-custom-and-overridden-validators ()
+  (let ((changeset (cs:cast 'message-changeset
+                            :data '(("name" . "much too long a name")
+                                    ("email" . "nope")
+                                    ("work" . "ada@elsewhere.test")
+                                    ("code" . "ab")))))
+    (assert-false (cs:validate-changeset changeset))
+    (assert-equal '("Too long.") (cs:field-errors changeset 'name))
+    (assert-equal '("Work email only.") (cs:field-errors changeset 'email))
+    (assert-equal '("Use your company address.")
+                  (cs:field-errors changeset 'work))
+    (assert-equal '("Too short.") (cs:field-errors changeset 'code))))
+
+(define-test blank-required-field-uses-not-blank-message ()
+  (let ((changeset (cs:cast 'message-changeset :data '(("name" . "   ")))))
+    (assert-false (cs:validate-changeset changeset))
+    (assert-equal '("Tell us your name.") (cs:field-errors changeset 'name))
+    (assert-equal '("This field is required.")
+                  (cs:field-errors changeset 'email))))
+
+(define-test model-validators-replace-field-type-defaults ()
+  (th:with-isolated-registries (:models)
+    (eval '(shiso:define-model message-record
+            ((title :field-type :char :max-length 40
+                    :validators ((shiso:max-length 5 :message "Five at most.")))
+             (contact :field-type :email
+                      :validators ((shiso:valid-email :message "Work email only.")))
+             (slug :field-type :slug
+                   :validators ((shiso:matches-pattern
+                                 "^post-" :message "Start with post-.")))
+             (tag :field-type :slug
+                  :validators ((shiso:matches-pattern
+                                "^[a-z0-9-]+$" :message "Lowercase only.")))
+             (work :field-type :char :max-length 100
+                   :validators (company-address)))))
+    (let ((changeset (cs:make-model-changeset
+                      'message-record
+                      :data '(("title" . "abcdefgh") ("contact" . "nope")
+                              ("slug" . "NOPE") ("tag" . "NOPE")
+                              ("work" . "ada@elsewhere.test")))))
+      (assert-false (cs:validate-changeset changeset))
+      (assert-equal '("Five at most.") (cs:field-errors changeset 'title))
+      (assert-equal '("Work email only.") (cs:field-errors changeset 'contact))
+      (assert-equal '("Does not match the expected pattern." "Start with post-.")
+                    (cs:field-errors changeset 'slug)
+                    "A different pattern is a second check")
+      (assert-equal '("Lowercase only.") (cs:field-errors changeset 'tag))
+      (assert-equal '("Use your company address.")
+                    (cs:field-errors changeset 'work)))))
+
+;;; ----------------------------------------------------------------------
+;;; Contradictions.
+
+(defmacro with-checked-record (&body body)
+  "Define the model CHECKED-RECORD in a fresh registry."
+  `(th:with-isolated-registries (:models)
+     (eval '(shiso:define-model checked-record
+             ((title :col-type (:varchar 40))
+              (nick :col-type (or (:varchar 40) :null) :blankp t)
+              (short :col-type :text :validators ((shiso:max-length 10)))
+              (price :col-type (:numeric (8 2)) :blankp t))))
+     ,@body))
+
+(defun cast-checked (specs &optional model)
+  "Define a changeset with SPECS, over MODEL if given, and cast it."
+  (eval `(cs:define-changeset checked-changeset ,specs
+           ,@(when model `((:model ,model)))))
+  (cs:cast (intern "CHECKED-CHANGESET" :shiso/t/changesets)))
+
+(defmacro assert-contradiction (specs &optional model)
+  `(assert-error 'shiso/validators:validator-contradiction
+                 (cast-checked ',specs ',model)))
+
+(defmacro assert-accepted (specs &optional model)
+  `(assert-true (cast-checked ',specs ',model)))
+
+(define-test changeset-rejects-lengths-over-the-column ()
+  (with-checked-record
+    (dolist (name '(title nick))
+      (dolist (options '((:max-length 50)
+                         (:validators ((shiso:max-length 50)))
+                         (:validators ((shiso:min-length 50)))))
+        (assert-error 'shiso/validators:validator-contradiction
+                      (cast-checked (list (cons name options)) 'checked-record))))
+    (assert-accepted ((title :max-length 5)) checked-record)
+    (assert-accepted ((title :validators ((shiso:max-length 5 :message "No."))))
+                     checked-record)
+    (assert-accepted ((title :virtual t :max-length 50)) checked-record)
+    (assert-true (cs:make-model-changeset 'checked-record))))
+
+(define-test changeset-rejects-unsatisfiable-bounds ()
+  (assert-contradiction ((name :max-length 5
+                               :validators ((shiso:min-length 8)))))
+  (assert-contradiction ((name :validators ((shiso:min-length 8)
+                                            (shiso:max-length 5)))))
+  (assert-contradiction ((age :type :integer
+                              :validators ((shiso:min-value 8)
+                                           (shiso:max-value 5)))))
+  (assert-accepted ((name :max-length 8 :validators ((shiso:min-length 8)))))
+  (assert-accepted ((name :validators ((shiso:min-length 8)
+                                       (shiso:max-length 8)))
+                    (age :type :integer :validators ((shiso:min-value 5)
+                                                     (shiso:max-value 5)))))
+  (with-checked-record
+    (assert-contradiction ((title :validators ((shiso:min-length 8)
+                                               (shiso:max-length 5))))
+                          checked-record)
+    (assert-contradiction ((short :validators ((shiso:min-length 11))))
+                          checked-record)
+    (assert-contradiction ((title :max-length 5
+                                  :validators ((shiso:min-length 8))))
+                          checked-record)))
+
+(define-test changeset-rejects-validators-of-another-type ()
+  (assert-contradiction ((name :validators ((shiso:min-value 5)))))
+  (assert-contradiction ((age :type :integer
+                              :validators ((shiso:max-length 10)))))
+  (assert-contradiction ((born :type :date :validators (shiso:valid-email))))
+  (assert-accepted ((age :type :integer :validators ((shiso:min-value 0)))
+                    (email :type :email :validators ((shiso:max-length 10)))
+                    (born :type :date :validators (shiso:not-blank))
+                    (size :choices (1 2) :validators ((shiso:min-value 1)))
+                    (word :type :shout :validators ((shiso:min-value 1)))))
+  (with-checked-record
+    (assert-contradiction ((title :validators ((shiso:min-value 5))))
+                          checked-record)
+    (assert-accepted ((price :validators ((shiso:min-value 0))))
+                     checked-record)
+    (assert-contradiction ((price :validators ((shiso:max-length 5))))
+                          checked-record)
+    (assert-contradiction ((price :type :string
+                                  :validators ((shiso:min-value 0))))
+                          checked-record)
+    ;; The model's own validators stay quiet under a new type.
+    (assert-accepted ((short :type :integer)) checked-record)))
+
+(define-test contradiction-names-the-field-and-validator ()
+  (let ((condition (handler-case
+                       (cast-checked '((name :max-length 5
+                                             :validators ((shiso:min-length 8)))))
+                     (shiso:validator-contradiction (c) c))))
+    (assert-equal (format nil "Field name of changeset checked-changeset: ~
+no value satisfies both (min-length 8) and :max-length 5.")
+                  (princ-to-string condition))))
+
+;;; ----------------------------------------------------------------------
+;;; Decimals.
+
+(cs:define-changeset decimal-changeset
+    ((price :type :decimal
+            :validators ((shiso:min-value 0.1) (shiso:max-value 9.99)))
+     (tenth :type :decimal :requiredp nil
+            :validators ((shiso:min-value 0.1) (shiso:max-value 0.1)))))
+
+(defun decimal-result (name text)
+  "The cleaned value of the field NAME for TEXT, and its errors."
+  (let ((changeset (cs:cast 'decimal-changeset
+                            ;; The first "price" wins.
+                            :data (list (cons name text) (cons "price" "1")))))
+    (cs:validate-changeset changeset)
+    (values (cs:cleaned-value changeset name)
+            (cs:field-errors changeset name))))
+
+(define-test decimals-are-cast-exactly ()
+  (assert-eql 999/100 (decimal-result "price" "9.99"))
+  (assert-eql 999/100 (decimal-result "price" " +9.99 "))
+  (assert-eql 5 (decimal-result "price" "5."))
+  (assert-eql 1/2 (decimal-result "price" ".5"))
+  (assert-eql 2 (decimal-result "price" "2.00")))
+
+(define-test decimal-rejects-junk ()
+  (dolist (junk (list "abc" "1e3" "1,5" "1.2.3" "." "-" "１.５" "#x10" "1/2"
+                      "99999999999999999999" "1000000000000000000.5"
+                      (make-string 401 :initial-element #\1)))
+    (multiple-value-bind (value errors) (decimal-result "price" junk)
+      (assert-false value)
+      (assert-equal '("Enter a number.") errors))))
+
+(define-test decimal-bounds-read-float-limits-as-written ()
+  (assert-false (nth-value 1 (decimal-result "price" "0.1")))
+  (assert-false (nth-value 1 (decimal-result "price" "9.99")))
+  (assert-false (nth-value 1 (decimal-result "tenth" "0.1")))
+  (assert-equal '("Must be at least 0.1.")
+                (nth-value 1 (decimal-result "price" "-3")))
+  (assert-equal '("Must be at most 9.99.")
+                (nth-value 1 (decimal-result "price" "10"))))
+
+(defmacro with-product-db (&body body)
+  "Define the model PRODUCT-RECORD in a fresh registry and database."
+  `(th:with-isolated-registries (:models)
+     (eval '(shiso:define-model product-record
+             ((price :field-type :decimal :precision 8 :scale 2
+                     :validators ((shiso:min-value 0)))
+              (weight :col-type (or :double :null) :blankp t))))
+     (th:with-memory-db (:tables (product-record))
+       ,@body)))
+
+(cs:define-changeset product-changeset ()
+  (:model product-record))
+
+(define-test computed-floats-survive-an-edit ()
+  (with-product-db
+    (dolist (number (list (+ 0.1d0 0.2d0) (/ 1d0 3) 1.5d-30 1d17 -0d0))
+      (let* ((record (mito:create-dao 'product-record :price 1 :weight number))
+             (stored (mito:find-dao 'product-record
+                                    :id (mito:object-id record)))
+             (shown (getf (cs:field-context
+                           (cs:cast 'product-changeset :instance stored) 'weight)
+                          :value))
+             (edit (cs:cast 'product-changeset
+                            :instance stored
+                            :data (list (cons "price" "1")
+                                        (cons "weight" shown)))))
+        (assert-true (cs:validate-changeset edit))
+        (cs:save-changeset edit)
+        (assert-true (= number (slot-value (mito:find-dao
+                                            'product-record
+                                            :id (mito:object-id record))
+                                           'weight)))))))
+
+(define-test decimal-columns-save-and-show-as-written ()
+  (with-product-db
+    (let ((changeset (cs:cast 'product-changeset
+                              :data '(("price" . "19.99") ("weight" . "")))))
+      (assert-true (cs:validate-changeset changeset))
+      (assert-eql 1999/100 (cs:cleaned-value changeset 'price))
+      (let* ((id (mito:object-id (cs:save-changeset changeset)))
+             (stored (mito:find-dao 'product-record :id id))
+             (shown (getf (cs:field-context
+                           (cs:cast 'product-changeset :instance stored) 'price)
+                          :value)))
+        (assert-equal "19.99" shown)
+        (assert-false (slot-value stored 'weight) "A blank decimal is NULL")
+        (let ((edit (cs:cast 'product-changeset
+                             :instance stored
+                             :data (list (cons "price" shown)
+                                         (cons "weight" "0.000012")))))
+          (assert-true (cs:validate-changeset edit))
+          (cs:save-changeset edit)
+          (assert-equal "0.000012"
+                        (getf (cs:field-context
+                               (cs:cast 'product-changeset
+                                        :instance (mito:find-dao 'product-record
+                                                                 :id id))
+                               'weight)
+                              :value))))
+      (let ((negative (cs:cast 'product-changeset :data '(("price" . "-1")))))
+        (assert-false (cs:validate-changeset negative))
+        (assert-equal '("Must be at least 0.")
+                      (cs:field-errors negative 'price))))))
+
+#+sbcl
+(define-test decimal-handles-infinity-and-nan-without-crashing ()
+  (let ((inf (sb-kernel:make-double-float #x7ff00000 0))
+        (nan (sb-kernel:make-double-float #x7ff80000 0)))
+    (assert-true (eql inf (shiso/internal:exact-number inf)))
+    (assert-true (sb-ext:float-nan-p (shiso/internal:exact-number nan)))
+    (assert-true (stringp (shiso/internal:format-decimal inf)))
+    (assert-true (stringp (shiso/internal:format-decimal nan)))
+    (dolist (bad (list inf nan))
+      (multiple-value-bind (value errors) (decimal-result "price" bad)
+        (assert-false value)
+        (assert-equal '("Enter a number.") errors)))))
+
+;;; ----------------------------------------------------------------------
 ;;; Headless render context.
 
 (define-test context-values-are-sticky ()

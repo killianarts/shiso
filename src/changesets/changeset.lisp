@@ -127,8 +127,8 @@ symbol needs no quote. A label is evaluated."
   "Define the changeset NAME: the fields to accept and how to validate them.
 
 Each element of FIELD-SPECS is (field-name . field-options). The options are:
-  :type       :string (the default), :text, :email, :integer, :boolean,
-              :choice, :date, :datetime, or a type of your own
+  :type       :string (the default), :text, :email, :integer, :decimal,
+              :boolean, :choice, :date, :datetime, or a type of your own
   :requiredp  true by default, except for :boolean
   :max-length, :validators, :widget
   :choices    a written-out list, such as (:admin :editor) or
@@ -146,7 +146,8 @@ OPTIONS are:
   (:clean (changeset) body...)
       Check fields against each other. Report problems with ADD-ERROR.
 
-Create a changeset with CAST, then check it with VALIDATE-CHANGESET."
+Create a changeset with CAST, then check it with VALIDATE-CHANGESET. CAST
+signals VALIDATOR-CONTRADICTION for validators that cannot work."
   (let ((model nil) (model-fields nil) (exclude nil) (clean nil))
     (dolist (option options)
       (case (first option)
@@ -200,9 +201,12 @@ DEFINE-CHANGESET." name)))
                                 model
                                 :fields (definition-fields definition)
                                 :exclude (definition-exclude definition)
-                                :specs specs)
+                                :specs specs
+                                :changeset name)
                                (mapcar (lambda (spec)
-                                         (apply #'fields:make-changeset-field spec))
+                                         (fields:check-field
+                                          (apply #'fields:make-changeset-field spec)
+                                          (list (first spec) "changeset" name)))
                                        specs))
                    :model-name (and model (models:get-model-name model))
                    :clean (definition-clean definition)
@@ -309,9 +313,16 @@ SAVE-CHANGESET saves only the changeset's own model fields."
                         ((not (fields:blank-value-p value))
                          (val:run-validators (fields:field-validator-list field)
                                              value))
-                        ;; A blank field runs no validators.
+                        ;; A blank field runs no validators, apart from
+                        ;; NOT-BLANK on a required one. A declared use of it
+                        ;; may carry its own :MESSAGE.
                         ((fields:changeset-field-requiredp field)
-                         (list (val:not-blank nil))))))
+                         (val:run-validators
+                          (list (or (find 'val:not-blank
+                                          (fields:changeset-field-validators field)
+                                          :key #'fields:validator-name)
+                                    'val:not-blank))
+                          nil)))))
           (if errors
               (dolist (message errors)
                 (add-error changeset field message))

@@ -44,6 +44,8 @@ language, and send email from it.
 - *Forms.* Accept only the input you expect, and tell visitors what to
   fix, while the markup stays yours. Declare a form, or base it on a
   model, with =shiso:define-changeset=.
+- *Validation.* Write your own checks with =shiso:define-validator=, and
+  word each error to suit its form.
 - *Email.* Send welcome messages, receipts and other email with
   =shiso:send-mail=, without making visitors wait for your mail
   server. Messages wait in a queue that survives restarts, and Shiso
@@ -70,6 +72,17 @@ language, and send email from it.
   - See the reference "Changesets".
 - =shiso:ac-csrf-input=, the hidden CSRF token input.
 - The built-in validators are exported from =shiso=.
+- =shiso:define-validator= defines a validator, or a validator factory,
+  from a test that returns true for a valid value. It handles the type
+  guard, one-time setup and translated messages. The built-in validators
+  use it.
+- Any validator in a =:validators= list accepts =:message=, such as
+  =(shiso:valid-email :message "Enter your work email.")=.
+- The =:decimal= changeset type, which casts input to an exact rational.
+  Model fields with numeric or floating-point columns use it.
+- =define-model= and changesets signal =validator-contradiction= for
+  validators that can't work: a length over the column size, a minimum
+  over its maximum, or a =:type= that the field never holds.
 - =define-admin= accepts =(:changeset NAME)=, so the add and edit pages
   run your own checks. The changeset chooses the fields, so you cannot
   combine it with =:fields= or =:exclude=.
@@ -238,6 +251,10 @@ language, and send email from it.
 
 ** Fixed
 
+- =min-value= and =max-value= now check decimal and floating-point model
+  fields. The value stayed a string, so every number passed.
+- The =:decimal= field type now creates its column. Its column type was
+  in a form that SXQL can't write.
 - An integer field accepted ="42abc"= as 42. Such input is now a field
   error.
 - A malformed date returned a 500. It is now a field error.
@@ -332,6 +349,17 @@ language, and send email from it.
     =register-widget-field-class= with =register-widget-type=.
 21. Check the =:fields= and =:exclude= lists in your =define-admin=
     forms. A name that the model lacks is now an error.
+22. Load your application.
+23. Open each form. Changesets report contradicting validators when they
+    build a form.
+24. Fix each field that a =validator-contradiction= error names. For
+    example, lower a =max-length= that is over its column size.
+25. Treat the cleaned value of a numeric field as a number, not a string.
+    Update =:clean= bodies and validators that expect text.
+26. Make an optional numeric column nullable, such as
+    =(or :decimal :null)=. A blank value is now NIL, not an empty string.
+27. Write a raw decimal column type as =(:numeric (8 2))=, not
+    =(:numeric 8 2)=.
 
 ** Changed
 

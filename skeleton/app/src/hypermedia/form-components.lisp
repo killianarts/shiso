@@ -70,8 +70,12 @@ already formatted for HTML, and is empty for a password."
                  ;; A password is never sent back to the page.
                  :value (unless (eq widget :password) value)
                  :maxlength max-length
-                 ;; Without a step, browsers reject a time with seconds.
-                 :step (when (eq widget :datetime-local) "1")))))))
+                 ;; Without a step, browsers reject a time with seconds, and
+                 ;; a number with a fraction.
+                 :step (cond ((eq widget :datetime-local) "1")
+                             ((and (eq widget :number)
+                                   (eq (getf field :type) :decimal))
+                              "any"))))))))
 
 (ah:define-component ac-field (&key field children)
   "One form field: the wrapper, label, help text and errors around a control.

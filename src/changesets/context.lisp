@@ -48,6 +48,8 @@ says that someone typed it, so a string stays exactly as it is."
          (local-time:format-timestring
           nil value :format '((:year 4) "-" (:month 2) "-" (:day 2)))
          (internal:format-datetime-local value)))
+    ;; A database returns a decimal as a float or a ratio.
+    ((or float ratio) (internal:format-decimal value))
     (t (fields:choice-value-string value))))
 
 (defun checkedp (value)

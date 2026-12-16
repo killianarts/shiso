@@ -40,12 +40,28 @@ BODY returns a plist of slot-option defaults."
   "Return a fresh plist with KEYS removed."
   (internal:plist-remove-keys plist keys))
 
+(defun replaces-validator-p (declared default)
+  "True when the validator DECLARED on a slot, with its own :MESSAGE, takes
+the place of the field type's validator DEFAULT."
+  (flet ((name (form) (if (consp form) (first form) form))
+         (arguments (form) (if (consp form) (rest form) '())))
+    (when (and (consp declared) (eq (name declared) (name default)))
+      ;; The arguments before :MESSAGE say what the validator checks.
+      (let ((end (position :message (arguments declared))))
+        (and end
+             ;; A new length limit replaces the old one. Another pattern,
+             ;; say, is a second check.
+             (or (eq (name default) 'validators:max-length)
+                 (equal (subseq (arguments declared) 0 end)
+                        (arguments default))))))))
+
 (defun merge-field-options (defaults user-plist consumed-keys)
   "Merge field-type DEFAULTS with USER-PLIST.
 - Remove :field-type and CONSUMED-KEYS from user plist
 - Translate :default to :initform (including explicit :default nil)
 - User options win over defaults (including explicit nil overrides)
-- :validators append (defaults first, then user)"
+- :validators append (defaults first, then user), and a user validator with
+  its own :MESSAGE replaces the default it restates"
   (let* ((absent '#:absent)
          (skip-keys (list* :field-type :default consumed-keys))
          (default-val (getf user-plist :default absent))
@@ -60,7 +76,14 @@ BODY returns a plist of slot-option defaults."
          (user (let ((default-vals (getf defaults :validators))
                      (user-vals    (getf user :validators)))
                  (if default-vals
-                     (list* :validators (append default-vals user-vals)
+                     (list* :validators
+                            (append (remove-if
+                                     (lambda (default)
+                                       (some (lambda (declared)
+                                               (replaces-validator-p declared default))
+                                             user-vals))
+                                     default-vals)
+                                    user-vals)
                             (plist-remove-keys user '(:validators)))
                      user))))
     ;; Fill in remaining defaults where user didn't specify
@@ -207,5 +230,6 @@ Raw slots (no :field-type, no :foreign-key) pass through unchanged."
         :widget :date))
 
 (define-field-type :decimal (name &key precision scale)
-  (list :col-type `(:numeric ,precision ,scale)
+  ;; SXQL takes the arguments as one list: (:numeric (8 2)).
+  (list :col-type `(:numeric (,precision ,scale))
         :initarg (intern (symbol-name name) :keyword)))

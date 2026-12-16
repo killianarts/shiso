@@ -63,7 +63,7 @@ different package. To change the prefix for the whole class, use
 | =:url=      | =(:varchar 2000)= | =matches-pattern "^https?://"=, =widget :url= |
 | =:datetime= | =:timestamptz=    | =widget :datetime-local=                    |
 | =:date=     | =:date=           | =widget :date=                              |
-| =:decimal=  | =(:numeric P S)=  | requires =:precision= / =:scale=              |
+| =:decimal=  | =(:numeric (P S))=  | requires =:precision= / =:scale=              |
 
 Define your own with =shiso:define-field-type=. See [[file:../reference/models.org][reference: models]].
 
@@ -106,9 +106,9 @@ currently inert). Everything else is forwarded verbatim to
 | =(:conc-name PREFIX-)=      | Override the accessor prefix          |
 
 #+begin_src lisp
-(shiso:define-model user
+(shiso:define-model account
     ((email :field-type :email))
-  (:table-name "users")
+  (:table-name "accounts")
   (:unique-keys email))
 #+end_src
 
@@ -167,20 +167,23 @@ A validator is either:
 
 - A symbol naming a one-arg function: =not-blank=.
 - A list naming a factory and its args: =(max-length 200)=.
+- Either one with your own message: =(valid-email :message "…")=.
 
-Built-ins are in =shiso/validators=. Roll your own:
+Built-ins are in =shiso/validators=. Write your own with
+=shiso:define-validator=. The body returns true for a valid value:
 
 #+begin_src lisp
-(defun even-only (value)
-  (when (and (numberp value) (oddp value))
-    "Must be an even number."))
+(shiso:define-validator even-only (value)
+  :type integer
+  :message "Must be an even number."
+  (evenp value))
 
 (shiso:define-model widget
     ((count :field-type :integer :validators (even-only))))
 #+end_src
 
-The validator function returns =NIL= on success or an error string
-on failure.
+A validator returns =NIL= on success or an error string on failure. See
+[[file:../reference/validators.org][Reference: validators]] for the options.
 
 * Choices
 
@@ -301,14 +304,16 @@ symbol straight to Mito.
 
 * Worked examples
 
-** =user= — authentication
+** =account= — authentication
 
-The shape used by =shiso/auth=:
+=shiso/auth= registers its own =user= model, and model names are unique
+across an application. Give yours another name. This one has the same
+shape:
 
 #+begin_src lisp
-(in-package #:myapp/users)
+(in-package #:myapp/accounts)
 
-(shiso:define-model user
+(shiso:define-model account
     ((email :field-type :email
             :verbose-name "Email"
             :help-text "Used as the login identifier.")
@@ -325,7 +330,7 @@ The shape used by =shiso/auth=:
      (last-login-at :field-type (or :datetime :null)
                     :editablep nil
                     :verbose-name "Last login"))
-  (:table-name "users")
+  (:table-name "accounts")
   (:unique-keys email))
 #+end_src
 
@@ -335,9 +340,9 @@ What this gives you:
 - A nullable =last_login_at= column (no value until the first login).
 - =password-hash= and =last-login-at= excluded from admin forms via
   =:editablep nil=.
-- Auto-derived accessors =user-email=, =user-password-hash=,
-  =user-is-active=, =user-is-staff=, =user-last-login-at= in
-  =myapp/users= (plus the matching =setf= functions). Export any
+- Auto-derived accessors =account-email=, =account-password-hash=,
+  =account-is-active=, =account-is-staff=, =account-last-login-at= in
+  =myapp/accounts= (plus the matching =setf= functions). Export any
   you want callers to use.
 
 ** =product= — an e-commerce item
@@ -381,7 +386,7 @@ Worth noting:
 - =published-at= is set by the publish workflow, never by an admin
   form (=:editablep nil=), and stays =NULL= until then.
 
-** =room= — a hotel room
+** =hotel-room= — a hotel room
 
 Unique key on a business-meaningful column plus a mix of numeric
 slots:
@@ -389,7 +394,7 @@ slots:
 #+begin_src lisp
 (in-package #:hotel/models)
 
-(shiso:define-model room
+(shiso:define-model hotel-room
     ((room-number :field-type :char :max-length 10
                   :verbose-name "Room number")
      (floor :field-type :integer)
