@@ -239,8 +239,7 @@ the POST passes the middleware. Prefer the scaffolded
      (button :type "submit" "Save"))))
 #+end_src
 
-=shiso:render-form= injects the token for non-GET methods on its
-own. Safe methods (GET, HEAD, OPTIONS) bypass the CSRF check, so
+The framework's =shiso:ac-csrf-input= does the same job. Safe methods (GET, HEAD, OPTIONS) bypass the CSRF check, so
 plain page rendering needs no token. See
 [[file:../how-to/render-a-form-with-csrf.org][how-to: render a form with CSRF]].
 

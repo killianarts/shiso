@@ -21,7 +21,7 @@ individual subsystems.
 │   ├── routing       — modules + apps + URL helper    │
 │   ├── server        — wrap-app + Woo startup         │
 │   ├── models        — define-model + registry        │
-│   ├── forms         — fields + model-form + render   │
+│   ├── changesets    — casting, validation, saving    │
 │   ├── admin         — auto-CRUD on registered models │
 │   ├── auth          — user, session, guards          │
 │   ├── validators    — pure validation functions      │
@@ -122,7 +122,7 @@ wrote, in your package — exportable and usable like any =defclass=
 name; the registry additionally indexes models by name string so the
 admin can resolve URL-shaped model names to classes (which is why
 model names must be unique application-wide). The admin and the
-form/model-form layers both read the same metadata to render lists,
+admin and changeset layers both read the same metadata to render lists,
 build forms, and validate input.
 
 Full picture: [[file:model-metadata.org][model metadata and the registry]].

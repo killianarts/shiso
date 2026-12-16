@@ -41,6 +41,9 @@ language, and send email from it.
   the items in a cart, with =shiso:session-value=.
 - *Search.* Use =shiso:define-sitemap= to create a sitemap, allowing
   search engines to find your pages.
+- *Forms.* Accept only the input you expect, and tell visitors what to
+  fix, while the markup stays yours. Declare a form, or base it on a
+  model, with =shiso:define-changeset=.
 - *Email.* Send welcome messages, receipts and other email with
   =shiso:send-mail=, without making visitors wait for your mail
   server. Messages wait in a queue that survives restarts, and Shiso
@@ -51,6 +54,25 @@ language, and send email from it.
 
 ** Added
 
+- Changesets, in =shiso/changesets=, which replace the forms layer:
+  - =define-changeset= declares typed fields, or takes them from a
+    model with =:model=, =:fields= and =:exclude=. You can override
+    fields, add virtual ones and check them together with =:clean=.
+  - =cast=, =validate-changeset= and =save-changeset= cover showing,
+    checking and saving. =save-changeset= writes only the changeset's
+    model fields.
+  - =make-model-changeset= builds a changeset for a model that you
+    learn at run time.
+  - =field-context=, =changeset-field-contexts= and =non-field-errors=
+    give your markup translated, preformatted data. A password is never
+    sent back.
+  - =cast-field-value= and =register-widget-type= add field types.
+  - See the reference "Changesets".
+- =shiso:ac-csrf-input=, the hidden CSRF token input.
+- The built-in validators are exported from =shiso=.
+- =define-admin= accepts =(:changeset NAME)=, so the add and edit pages
+  run your own checks. The changeset chooses the fields, so you cannot
+  combine it with =:fields= or =:exclude=.
 - Request timing, in =src/timing.lisp=:
   - Every response has a =Server-Timing= header with its time in Lisp.
     In debug mode, requests from your machine also get the database
@@ -216,6 +238,18 @@ language, and send email from it.
 
 ** Fixed
 
+- An integer field accepted ="42abc"= as 42. Such input is now a field
+  error.
+- A malformed date returned a 500. It is now a field error.
+- A choice field turned any submitted text into a keyword. It now
+  matches the text against the declared choices and creates no symbols.
+- Date and time input was read as UTC but shown in the server's time
+  zone, so each edit shifted the value. Shiso now reads it in the
+  server's time zone.
+- A model with a =:field-type :email= field failed validation with an
+  argument-count error.
+- Whitespace-only text passed =not-blank=.
+- =valid-email= accepted an address that ends with a newline.
 - =cached-static= looked for files in the current directory, so a
   deployed binary started elsewhere produced unversioned URLs. It now
   uses the =static/= directory that =define-application= serves.
@@ -281,8 +315,34 @@ language, and send email from it.
     =SHISO_EMAIL_QUEUE_DATABASE= to a path that lasts. It holds the
     email waiting to be sent.
 
+15. Replace your form classes with =define-changeset=. Replace
+    =make-model-form= with a =:model= changeset, or with
+    =make-model-changeset=.
+16. In controllers, replace =request-form-data= with =request-params=.
+    Create the changeset with =(cast 'name :data (request-params))=.
+17. Replace =validate-form= with =validate-changeset=, =save-form= with
+    =save-changeset=, and =clean= methods with =:clean=.
+18. Replace =render-form= and =render-fields= with your own markup. To
+    start, copy =src/hypermedia/form-components.lisp= from a new
+    project.
+19. Update your form components. =:value= is now a formatted string,
+    checkboxes use =:checkedp=, and each choice is a plist. =ac-fields=
+    takes =:changeset=.
+20. Replace =parse-field-value= with =cast-field-value=, and
+    =register-widget-field-class= with =register-widget-type=.
+21. Check the =:fields= and =:exclude= lists in your =define-admin=
+    forms. A name that the model lacks is now an error.
+
 ** Changed
 
+- The admin and the login and signup pages are built from changesets
+  and =almighty-html= components. Read them as examples.
+- The admin's submit button reads "Save".
+- A blank password on an admin edit keeps the stored value.
+- Signup errors appear beside the password confirmation and email
+  fields, not above the form.
+- =not-blank= rejects whitespace-only text.
+- The project template and the todo example use changesets.
 - =shiso:collectstatic= is renamed =shiso:collect-static=, to match the
   =collect-static= command.
 - Each request writes an access-log line to standard output. Set
@@ -320,6 +380,14 @@ language, and send email from it.
 - =shiso:current-path= returns the full request path (=script-name=
   plus =path-info=), not only the =path-info= after the mount.
 - =canonicalize-path= and =canonicalize-redirect-url= are exported.
+
+** Removed
+
+- The =shiso/forms= package and its exports from =shiso=, including the
+  field classes, =make-model-form=, =render-form=, =render-field= and
+  =render-fields=.
+- =shiso/auth/forms=. Use =shiso/auth:login-changeset= and
+  =shiso/auth:signup-changeset=.
 
 * 0.3
 

@@ -115,13 +115,13 @@ currently inert). Everything else is forwarded verbatim to
 * Required vs optional fields
 
 By default a field is required (=:blankp nil=). To make one optional
-at form-validation time:
+at validation time:
 
 #+begin_src lisp
 (subtitle :field-type :char :max-length 200 :blankp t)
 #+end_src
 
-The blank check happens at form-validation time, not at the database
+The blank check happens at validation time, not at the database
 layer. To make the DB column nullable too, wrap the field type in
 =(or … :null)= — see the next section.
 
@@ -193,7 +193,7 @@ on failure.
 #+end_src
 
 The =:choices= alist is keyed by the canonical value (a keyword) and
-mapped to a human-readable label. The form layer renders a
+mapped to a human-readable label. A changeset renders as a
 =<select>= with these as options, and the =one-of= validator (auto-
 applied) restricts submissions to one of the keys.
 
@@ -217,7 +217,7 @@ naming another model; it's resolved /lazily/ through
 The slot is a plain integer column at the SQL layer (default
 =:col-type :integer=, override with e.g. =:col-type :bigint= if
 needed). The =:foreign-key= value lives in slot metadata, so the
-admin, form renderer, and any introspection code can resolve the
+admin, changesets, and any introspection code can resolve the
 target with =(shiso/models:get-model-name "article")= → the model's
 name symbol → =model-class=.
 

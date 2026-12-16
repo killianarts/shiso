@@ -5,14 +5,15 @@
                     (#:comp #:shiso/admin/components)
                     (#:utils #:shiso/utils)
                     (#:models #:shiso/models)
-                    (#:forms #:shiso/forms)
+                    (#:cs #:shiso/changesets)
                     (#:errors #:shiso/errors)
                     (#:i18n #:shiso/i18n))
   (:import-from #:shiso/admin/components
                 #:ac-admin-page
                 #:ac-admin-table
                 #:ac-admin-nav
-                #:ac-admin-flash)
+                #:ac-admin-flash
+                #:ac-admin-form)
   (:export
    #:index
    #:model-instance-list
@@ -26,11 +27,14 @@
 
 (defun render-page (title content)
   "Wrap content in the admin page skeleton."
-  (let ((html (ah:render-to-string
-               (ah:</>
-                (ac-admin-page :title title
-                  :model-names (reg:all-registered-admins)
-                  content)))))
+  (let ((html (let (;; Keep runs of spaces in value= attributes, or
+                    ;; saving an edit form would change the record.
+                    (almighty-html/utils:*collapse-attribute-whitespace* nil))
+                (ah:render-to-string
+                 (ah:</>
+                  (ac-admin-page :title title
+                    :model-names (reg:all-registered-admins)
+                    content))))))
     (utils:http-response html)))
 
 (defun resolve-admin-or-404 (model-name-str)
@@ -98,94 +102,89 @@ Never interns MODEL-NAME-STR."
                         :items items
                         :model-name model-name-str)))))))
 
+(defun changeset-for (model-name config &rest args &key data instance)
+  "The changeset for MODEL-NAME's add or edit form: the one CONFIG names,
+else one built from the model. ARGS are passed on, so :DATA is absent
+when nothing was submitted."
+  (declare (ignore data instance))
+  (let ((name (reg:admin-changeset config)))
+    (if name
+        (let ((changeset (apply #'cs:cast name args)))
+          (unless (eq (cs:changeset-model-name changeset) model-name)
+            (error "The admin for ~A names the changeset ~S, which needs ~
+(:model ~(~A~)) to be saved." model-name name model-name))
+          changeset)
+        (apply #'cs:make-model-changeset model-name
+               :fields (reg:admin-fields config)
+               :exclude (reg:admin-exclude config)
+               args))))
+
+(defun create-title (model-name)
+  (let ((model (string-capitalize (symbol-name model-name))))
+    (i18n:translate "admin-create-title"
+                    :model model
+                    :default (format nil "Create ~A" model))))
+
+(defun edit-title (model-name id)
+  (let ((model (string-capitalize (symbol-name model-name))))
+    (i18n:translate "admin-edit-title"
+                    :model model
+                    :id id
+                    :default (format nil "Edit ~A #~A" model id))))
+
+(defun render-form-page (title changeset action)
+  (render-page title
+               (ah:</> (ac-admin-form :changeset changeset :action action))))
+
+(defun save-or-render (changeset model-name-str title action)
+  "Save the submitted CHANGESET and return to the list, or show its errors."
+  (cond
+    ((cs:validate-changeset changeset)
+     ;; TODO implement atomic operations
+     (cs:save-changeset changeset)
+     (utils:redirect-response
+      (shiso/utils:url "shiso-admin:model-instance-list" :model model-name-str)))
+    (t
+     (render-form-page title changeset action))))
+
 (defun model-instance-build (model-name-str)
-  "Render the create form, or handle POST to create a new instance."
+  "Render the create form."
   (with-admin-model (model-name-str) (:model-name model-name :config config)
-    (let* ((is-post (utils:post-request-p))
-           (data (when is-post (utils:parse-body-params)))
-           (form (forms:make-model-form model-name
-                                        :fields (reg:admin-fields config)
-                                        :exclude (reg:admin-exclude config)
-                                        :data data))
-           (title (i18n:translate "admin-create-title"
-                                  :model (string-capitalize (string model-name))
-                                  :default (format nil "Create ~A" (string-capitalize (string model-name))))))
-      (render-page title
-                   (forms:render-form form
-                                      :style :admin
-                                      :action (shiso/utils:url "shiso-admin:model-instance-persist"
-                                                               :model model-name-str))))))
+    (render-form-page (create-title model-name)
+                      (changeset-for model-name config)
+                      (shiso/utils:url "shiso-admin:model-instance-persist"
+                                       :model model-name-str))))
 
 (defun model-instance-persist (model-name-str)
   "Validate and create a new instance on POST."
   (with-admin-model (model-name-str) (:model-name model-name :config config)
-    (let* ((data (utils:parse-body-params))
-           (title (i18n:translate "admin-create-title"
-                                  :model (string-capitalize model-name-str)
-                                  :default (format nil "Create ~A" (string-capitalize model-name-str))))
-           (form (forms:make-model-form model-name
-                                        :fields (reg:admin-fields config)
-                                        :exclude (reg:admin-exclude config)
-                                        :data data)))
-      ;; TODO implement atomic operations
-      (if (forms:validate-form form)
-          (progn
-            (forms:save-form form)
-            (utils:redirect-response
-             (shiso/utils:url "shiso-admin:model-instance-list" :model model-name-str)))
-          (render-page title (forms:render-form form :style :admin :action (shiso/utils:url "shiso-admin:model-instance-persist" :model model-name-str)))))))
-
+    (save-or-render (changeset-for model-name config :data (cs:request-params))
+                    model-name-str
+                    (create-title model-name)
+                    (shiso/utils:url "shiso-admin:model-instance-persist"
+                                     :model model-name-str))))
 
 (defun model-instance-rebuild (model-name-str id)
-  "Render the edit form, or handle POST to update an existing instance.
+  "Render the edit form.
 ID is an integer (the route's <int:id>); a missing row is a 404."
   (with-admin-model (model-name-str :id id) (:model-name model-name :config config :instance instance)
-    (let* ((is-post (utils:post-request-p))
-           (data (when is-post (utils:parse-body-params)))
-           (form (forms:make-model-form model-name
-                                        :fields (reg:admin-fields config)
-                                        :exclude (reg:admin-exclude config)
-                                        :instance instance
-                                        :data data))
-           (title (i18n:translate "admin-edit-title"
-                                  :model (string-capitalize (symbol-name model-name))
-                                  :id id
-                                  :default (format nil "Edit ~A #~A"
-                                                   (string-capitalize (symbol-name model-name))
-                                                   id))))
-      (render-page title
-                   (forms:render-form form
-                                      :style :admin
-                                      :action (shiso/utils:url "shiso-admin:model-instance-repersist"
-                                                               :model model-name-str
-                                                               :id id))))))
+    (render-form-page (edit-title model-name id)
+                      (changeset-for model-name config :instance instance)
+                      (shiso/utils:url "shiso-admin:model-instance-repersist"
+                                       :model model-name-str
+                                       :id id))))
 
 (defun model-instance-repersist (model-name-str id)
-  "Validate and update the instance on PATCH. A missing row is a 404."
+  "Validate and update the instance on POST. A missing row is a 404."
   (with-admin-model (model-name-str :id id) (:model-name model-name :config config :instance instance)
-    (let* ((data (utils:parse-body-params))
-           (form (forms:make-model-form model-name
-                                        :fields (reg:admin-fields config)
-                                        :exclude (reg:admin-exclude config)
-                                        :instance instance
-                                        :data data))
-           (title (i18n:translate "admin-edit-title"
-                                  :model (string-capitalize (symbol-name model-name))
-                                  :id id
-                                  :default (format nil "Edit ~A #~A"
-                                                   (string-capitalize (symbol-name model-name))
-                                                   id))))
-      (if (forms:validate-form form)
-          (progn
-            (forms:save-form form)
-            (utils:redirect-response
-             (shiso/utils:url "shiso-admin:model-instance-list" :model model-name-str)))
-          (render-page title
-                       (forms:render-form form
-                                          :style :admin
-                                          :action (shiso/utils:url "shiso-admin:model-instance-repersist"
-                                                                   :model model-name-str
-                                                                   :id id)))))))
+    (save-or-render (changeset-for model-name config
+                                   :instance instance
+                                   :data (cs:request-params))
+                    model-name-str
+                    (edit-title model-name id)
+                    (shiso/utils:url "shiso-admin:model-instance-repersist"
+                                     :model model-name-str
+                                     :id id))))
 
 (defun model-instance-delete (model-name-str id)
   "Handle POST to delete a model instance."

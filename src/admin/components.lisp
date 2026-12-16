@@ -3,12 +3,18 @@
   (:local-nicknames (#:ah #:almighty-html)
                     (#:models #:shiso/models)
                     (#:internal #:shiso/internal)
+                    (#:cs #:shiso/changesets)
                     (#:i18n #:shiso/i18n))
+  (:import-from #:shiso/components
+                #:ac-csrf-input)
   (:export
    #:ac-admin-page
    #:ac-admin-table
    #:ac-admin-nav
-   #:ac-admin-flash))
+   #:ac-admin-flash
+   #:ac-admin-errors
+   #:ac-admin-field
+   #:ac-admin-form))
 
 (in-package #:shiso/admin/components)
 
@@ -56,6 +62,7 @@ table.admin-table { width: 100%; border-collapse: collapse; }
 .form-group label { display: block; font-weight: 600; margin-bottom: 0.25rem; }
 .form-group input, .form-group textarea, .form-group select { width: 100%; padding: 0.5rem; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
 .form-group textarea { min-height: 120px; }
+.form-group input[type=checkbox] { width: auto; margin-right: 0.5rem; }
 .has-errors input, .has-errors textarea, .has-errors select { border-color: #e53e3e; }
 .field-errors { list-style: none; padding: 0; margin: 0.25rem 0 0; color: #e53e3e; font-size: 0.875rem; }
 .help-text { color: #666; font-size: 0.875rem; margin: 0.25rem 0 0; }
@@ -129,3 +136,92 @@ table.admin-table { width: 100%; border-collapse: collapse; }
   (let ((css-class (if (eq type :error) "flash-error" "flash-success")))
     (when message
       (ah:</> (div :class css-class message)))))
+
+;;;; Forms. These render any changeset from its field contexts, so the admin
+;;;; needs no markup of its own per model.
+
+(ah:define-component ac-admin-errors (&key errors class children)
+  (declare (ignore children))
+  (when errors
+    (ah:</> (ul :class class
+              (loop :for message :in errors
+                    :collect (ah:</> (li message)))))))
+
+(defun input-type (widget)
+  "The type= of the <input> for WIDGET."
+  (case widget
+    ((:email :url :number :date :datetime-local)
+     (string-downcase (symbol-name widget)))
+    (t "text")))
+
+(defun control (field)
+  "The form control for FIELD, a plist from SHISO:FIELD-CONTEXT."
+  (let ((name (getf field :name-string))
+        (value (getf field :value))
+        (widget (getf field :widget))
+        (max-length (getf field :max-length)))
+    (case widget
+      (:textarea
+       (ah:</> (textarea :name name :id name :maxlength max-length value)))
+      (:checkbox
+       (ah:</> (input :type "checkbox" :name name :id name
+                 :checked (getf field :checkedp))))
+      (:select
+       (ah:</> (select :name name :id name
+                 (option :value "" "---")
+                 (loop :for choice :in (getf field :choices)
+                       :collect (ah:</>
+                                 (option :value (getf choice :value)
+                                   :selected (getf choice :selectedp)
+                                   (getf choice :label)))))))
+      ;; A password is never sent back to the page.
+      (:password
+       (ah:</> (input :type "password" :name name :id name)))
+      (:hidden
+       (ah:</> (input :type "hidden" :name name :id name :value value)))
+      (t
+       (ah:</> (input :type (input-type widget) :name name :id name
+                 :value value
+                 :maxlength max-length
+                 ;; Without a step, browsers reject a time with seconds.
+                 :step (when (eq widget :datetime-local) "1")))))))
+
+(ah:define-component ac-admin-field (&key field children)
+  "One field with its label, help text and errors."
+  (declare (ignore children))
+  (let* ((name (getf field :name-string))
+         (errors (getf field :errors))
+         (help (getf field :help-text))
+         (widget (getf field :widget))
+         (row-id (concatenate 'string "form-row-" name))
+         (row-class (if errors "form-group has-errors" "form-group"))
+         (help-block (when help
+                       (ah:</> (p :class "help-text" help))))
+         (error-block (ah:</> (ac-admin-errors :class "field-errors"
+                                               :errors errors))))
+    (case widget
+      ;; A hidden input has no label, but its errors must still show.
+      (:hidden (ah:</> (<> (control field) error-block)))
+      (:checkbox
+       (ah:</> (div :class row-class :id row-id
+                 (label (control field) (getf field :label))
+                 help-block
+                 error-block)))
+      (t
+       (ah:</> (div :class row-class :id row-id
+                 (label :for name (getf field :label))
+                 (control field)
+                 help-block
+                 error-block))))))
+
+(ah:define-component ac-admin-form (&key changeset action children)
+  "The add or edit form for CHANGESET, posting to ACTION."
+  (declare (ignore children))
+  (ah:</>
+   (form :action action :method "POST"
+     (ac-csrf-input)
+     (ac-admin-errors :class "flash-error" :errors (cs:non-field-errors changeset))
+     (loop :for field :in (cs:changeset-field-contexts changeset)
+           :collect (ac-admin-field :field field))
+     (button :type "submit" :class "btn btn-primary"
+       (i18n:translate "admin-save" :default "Save")))))

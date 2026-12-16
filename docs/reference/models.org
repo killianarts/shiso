@@ -434,6 +434,6 @@ string (=room-number=) rather than the surrogate =id=.
 
 - [[../how-to/define-a-model.org][How-to: define a model]] — the practical patterns.
 - [[../explanation/model-metadata.org][Explanation: model metadata and the registry]] — the why.
-- [[file:forms.org][Reference: forms]] — model forms consume the registry.
+- [[file:changesets.org][Reference: changesets]] — model-backed changesets read the registry.
 - [[file:admin.org][Reference: admin]] — likewise.
 - [[file:validators.org][Reference: validators]] — what =:validators= points to.

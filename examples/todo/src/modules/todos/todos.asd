@@ -6,7 +6,7 @@
   :serial t
   :components ((:file "todos")
                (:file "models")
-               (:file "forms")
+               (:file "changesets")
                (:module "hypermedia"
                 :serial t
                 :components ((:file "form-components")

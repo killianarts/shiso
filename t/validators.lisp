@@ -11,6 +11,16 @@
   (assert-true (stringp (shiso/validators:not-blank ""))
                "Empty string should be rejected"))
 
+(define-test not-blank-rejects-whitespace ()
+  (assert-true (stringp (shiso/validators:not-blank "   ")))
+  (assert-true (stringp (shiso/validators:not-blank (format nil "~C~%" #\Tab))))
+  (assert-true (stringp (shiso/validators:not-blank (string (code-char #x3000))))
+               "An ideographic space is blank"))
+
+(define-test valid-email-rejects-trailing-newline ()
+  (assert-true (stringp (shiso/validators:valid-email
+                         (format nil "a@b.co~%")))))
+
 (define-test not-blank-accepts-non-empty ()
   (assert-false (shiso/validators:not-blank "hello")
                 "Non-empty string should pass"))

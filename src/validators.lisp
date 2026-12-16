@@ -32,10 +32,17 @@ VALIDATORS is a list of validator designators."
         for error = (funcall fn value)
         when error collect error))
 
+(defparameter *blank-characters*
+  (list #\Space #\Tab #\Newline #\Return #\Linefeed #\Page
+        (code-char #xA0) (code-char #x3000))
+  "Characters that leave a string blank, including the no-break and
+ideographic spaces.")
+
 (defun not-blank (value)
-  "Validate that VALUE is not empty."
+  "Validate that VALUE is not NIL, empty or only whitespace."
   (when (or (null value)
-            (and (stringp value) (string= value "")))
+            (and (stringp value)
+                 (string= "" (string-trim *blank-characters* value))))
     (i18n:translate "validators-not-blank"
                     :default "This field is required.")))
 
@@ -73,16 +80,20 @@ VALIDATORS is a list of validator designators."
 
 (defun matches-pattern (regex)
   "Return a validator that checks a string matches REGEX (CL-PPCRE)."
-  (lambda (value)
-    (when (and (stringp value)
-               (not (cl-ppcre:scan regex value)))
-      (i18n:translate "validators-matches-pattern"
-                      :default "Does not match the expected pattern."))))
+  (let ((scanner (cl-ppcre:create-scanner regex)))
+    (lambda (value)
+      (when (and (stringp value)
+                 (not (cl-ppcre:scan scanner value)))
+        (i18n:translate "validators-matches-pattern"
+                        :default "Does not match the expected pattern.")))))
+
+(defparameter *email-scanner*
+  (cl-ppcre:create-scanner "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+\\z"))
 
 (defun valid-email (value)
   "Basic email format validation."
   (when (and (stringp value)
-             (not (cl-ppcre:scan "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$" value)))
+             (not (cl-ppcre:scan *email-scanner* value)))
     (i18n:translate "validators-valid-email"
                     :default "Enter a valid email address.")))
 

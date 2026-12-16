@@ -8,6 +8,11 @@
    #:response-status
    #:response-header
    #:response-body
+   #:form-body
+   #:with-request-env
+   ;; CSRF-protected module requests
+   #:call-module
+   #:csrf-token-in
    ;; Filesystem & temp dirs
    #:write-text-file
    #:with-temp-dir
@@ -80,6 +85,35 @@ HEADERS is a plist of lowercase header names and values."
 (defun response-body (response)
   (let ((b (third response)))
     (if (listp b) (format nil "~{~A~}" b) b)))
+
+(defun form-body (params)
+  "PARAMS, an alist of strings, encoded as a URL-encoded form body."
+  (quri:url-encode-params params))
+
+(defmacro with-request-env ((env) &body body)
+  "Run BODY with shiso:*request* bound to a request made from ENV."
+  `(let ((shiso/requests:*request* (lack/request:make-request ,env)))
+     ,@body))
+
+(defun call-module (name path session &key (method :GET) params)
+  "Request PATH from the module NAME behind the CSRF middleware, as a
+program serves it. PARAMS is an alist of strings, sent as the form body."
+  (let ((app (lambda (env)
+               (lack/component:call (shiso:get-module name) env))))
+    (funcall (funcall lack/middleware/csrf:*lack-middleware-csrf* app)
+             (make-test-env path
+                            :method method
+                            :session session
+                            :body (and params (form-body params))))))
+
+(defun csrf-token-in (response)
+  "The CSRF token in RESPONSE's hidden input, or NIL."
+  (let* ((body (response-body response))
+         (marker "name=\"_csrf_token\" value=\"")
+         (start (search marker body)))
+    (when start
+      (let ((from (+ start (length marker))))
+        (subseq body from (position #\" body :start from))))))
 
 ;;; Filesystem & temporary directories ----------------------------------------
 

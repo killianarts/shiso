@@ -251,14 +251,20 @@ prevent open-redirect).
 
 GET =/logout= is a no-op redirect — a stray link can't sign you out.
 
-* Form classes — =shiso/auth/forms=
+* Changesets — =shiso/auth=
 
-| =login-form=  | =email=, =password=. On =clean=, calls =authenticate= and stashes the user. =login-form-user= reads it. |
-| =signup-form= | =email=, =password=, =password-confirm=. On =clean=, checks password match and email uniqueness.       |
+| =login-changeset=  | =email=, =password=. Its =:clean= authenticates and keeps the user as the =:user= cleaned value. |
+| =signup-changeset= | =email=, =password=, =password-confirm=. Its =:clean= checks the passwords match and the email is free. |
 
-These are =shiso/forms:form= subclasses; the auth controllers
-hand-render them (the default form renderer doesn't have a
-password-input renderer yet).
+Both are standalone [[file:changesets.org][changesets]]. The pages render them with the
+components in =src/auth/components.lisp=.
+
+#+begin_src lisp
+(let ((changeset (shiso:cast 'shiso/auth:login-changeset
+                             :data (shiso:request-params))))
+  (when (shiso:validate-changeset changeset)
+    (shiso:login-user (shiso:cleaned-value changeset :user))))
+#+end_src
 
 * See also
 

@@ -22,34 +22,34 @@ inside every state-changing =<form>=:
    (button :type "submit" "Save")))
 #+end_src
 
-* Or use the framework helper
+* Or use the framework component
 
-=shiso:csrf-token-value= returns the session token (minting one on
-first read). A one-liner helper:
-
-#+begin_src lisp
-(defun csrf-token-input ()
-  (let ((token (and shiso:*request* (shiso:csrf-token-value))))
-    (when token
-      (almighty-html:</>
-       (input :type "hidden" :name "_csrf_token" :value token)))))
-#+end_src
-
-* Whole-form sugar
-
-=shiso:render-form= injects the CSRF hidden input automatically for
-non-GET methods. Good for admin-style pages and prototypes:
+=shiso:ac-csrf-input= renders the hidden input anywhere you write a
+form:
 
 #+begin_src lisp
-(shiso:render-form form
-                   :action "/articles/save"
-                   :submit-label "Save")
+(almighty-html:</>
+ (form :method "POST" :action "/articles/save"
+   (shiso:ac-csrf-input)
+   (input :type "text" :name "title")
+   (button :type "submit" "Save")))
 #+end_src
 
-For bespoke layouts, keep the =<form>= tag yourself, call
-=render-fields= (or your own =ac-fields=) for the controls, and
-include =ac-csrf-input= / =csrf-token-input= next to the submit
-button.
+It renders nothing outside a request. If you need the token itself,
+call =shiso:csrf-token-value=.
+
+* Forms built on a changeset
+
+A [[file:../reference/changesets.org][changeset]] renders no HTML, so you write the =<form>= tag. Include the
+token, then your fields, then the submit button:
+
+#+begin_src lisp
+(almighty-html:</>
+ (form :method "POST" :action "/articles/save"
+   (myapp/hypermedia:ac-csrf-input)
+   (myapp/hypermedia:ac-fields :changeset changeset)
+   (button :type "submit" "Save")))
+#+end_src
 
 * Why it works
 
@@ -108,6 +108,6 @@ fetch('/save', {
 
 - [[file:set-up-authentication.org][How to set up authentication]] — the same
   middleware stack also handles sessions.
-- [[file:../reference/forms.org][Reference: forms]] — =field-context=,
-  =render-form=, =render-fields=.
+- [[file:../reference/changesets.org][Reference: changesets]] — =field-context= and
+  =ac-csrf-input=.
 - [[file:../reference/auth.org][Reference: auth]] — CSRF wiring details.

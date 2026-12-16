@@ -182,7 +182,7 @@ Raw slots (no :field-type, no :foreign-key) pass through unchanged."
 (define-field-type :email (name &key)
   (list :col-type '(:varchar 254)
         :initarg (intern (symbol-name name) :keyword)
-        :validators '((validators:valid-email))
+        :validators '(validators:valid-email)
         :widget :email))
 
 (define-field-type :slug (name &key)

@@ -104,38 +104,34 @@ on the class gives the rows. =ac-admin-table= is the
 
 The create/edit pair (=model-instance-build= /
 =model-instance-persist=, =model-instance-rebuild= /
-=model-instance-repersist=) both build a =model-form=:
+=model-instance-repersist=) both build a [[file:../reference/changesets.org][changeset]]:
 
 #+begin_src lisp
-(forms:make-model-form model-name
-                       :fields  (reg:admin-fields config)
-                       :exclude (reg:admin-exclude config)
-                       :instance instance
-                       :data data)
+(shiso/changesets:make-model-changeset model-name
+                                       :fields  (reg:admin-fields config)
+                                       :exclude (reg:admin-exclude config)
+                                       :instance instance
+                                       :data data)
 #+end_src
 
-=make-model-form= reads =model-fields= off the registry, maps each
-to a form field class (=col-type-to-field-class=), and instantiates
-them with labels/help/validators from the metadata. The result is a
-form that the generic renderer turns into HTML.
+=make-model-changeset= reads =model-fields= off the registry and turns
+each one into a field with its type, label and validators. A model with
+=(:changeset NAME)= uses that changeset instead. On submit, the
+controller calls =validate-changeset=, then =save-changeset=.
 
 ** =shiso/admin/components.lisp= — the HTML chrome
 
-Defines =ac-admin-page=, =ac-admin-nav=, =ac-admin-table=, and
-=ac-admin-flash= via =almighty-html:define-component=. Includes an
-inline =<style>= block — the admin doesn't rely on external CSS.
+Defines =ac-admin-page=, =ac-admin-nav=, =ac-admin-table= and
+=ac-admin-flash= with =almighty-html:define-component=. Includes an
+inline =<style>= block, so the admin needs no external CSS.
 
-The nav iterates over =all-registered-admins= and renders one link
-per model. So adding =(define-admin foo)= adds Foo to the sidebar
-without touching the nav.
+=ac-admin-form= and =ac-admin-field= render any changeset from its
+=field-context= plists. Read them as an example of forms for models that
+you learn only at run time.
 
-** =shiso/admin/middleware.lisp= — duplicated helpers
-
-This file re-implements a small handful of the same helpers that
-=shiso/utils= exports (=http-response=, =redirect-response=,
-=post-request-p=, =parse-body-params=). The duplication is
-historical; both versions work identically. There's a refactor
-waiting to collapse them.
+The nav iterates over =all-registered-admins= and renders one link per
+model. So =(define-admin foo)= adds Foo to the sidebar without changing
+the nav.
 
 * What you can change without touching the admin
 

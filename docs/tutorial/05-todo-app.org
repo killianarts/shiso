@@ -3,7 +3,7 @@
 
 This is a shorter, lower-ceremony tutorial than the polls walkthrough.
 You'll build a single-resource CRUD app — Todo items with =title= and
-=done=, an /add/ form backed by the forms layer, toggle-by-checkbox,
+=done=, an /add/ form backed by a changeset, toggle-by-checkbox,
 edit, and delete. About half the time of the polls tutorial.
 
 The finished app lives at =examples/todo/= in the repo:
@@ -28,7 +28,7 @@ binary), the module is =todos= (plural, matches the resource).
 Different ASDF system names, no clash.
 
 Scaffolding also stamps =src/hypermedia/form-components.lisp= into
-the *application* with =ac-field=, =ac-fields=, and =ac-csrf-input=.
+the *application* with =ac-field=, =ac-fields= and =ac-errors=.
 This tutorial keeps equivalent components under the *module*'s
 hypermedia package so the module stays self-contained (and so the
 example matches =examples/todo/= exactly).
@@ -74,7 +74,7 @@ The =todos= module is mounted at the root — its =/= route handles
 the home page, and the rest of its routes hang off paths the auth
 module doesn't claim.
 
-The module's own ASDF system (=todos.asd=) should load forms and
+The module's own ASDF system (=todos.asd=) should load changesets and
 hypermedia before controllers:
 
 #+begin_src lisp
@@ -86,7 +86,7 @@ hypermedia before controllers:
   :serial t
   :components ((:file "todos")
                (:file "models")
-               (:file "forms")
+               (:file "changesets")
                (:module "hypermedia"
                 :serial t
                 :components ((:file "form-components")
@@ -141,190 +141,176 @@ hypermedia before controllers:
 #+end_src
 
 One model, two slots. Create and update go through
-=shiso:save-form= later; only toggle/delete still touch the DAO
+=shiso:save-changeset= later; only toggle/delete still touch the DAO
 directly. The =shiso/admin:define-admin= call hooks the model into
 the bundled admin (the auto-CRUD UI at =/admin/todo/=).
 
-Slot metadata doubles as form config: =:max-length 200= becomes
-both the DB column width and an auto-derived form validator.
+Slot metadata doubles as changeset config: =:max-length 200= becomes
+both the DB column width and an implied validator.
 
-* Step 4 — Form constructors
+* Step 4 — Changesets
 
-=src/modules/todos/forms.lisp=:
+A /changeset/ says which fields a form accepts and how to check them.
+=src/modules/todos/changesets.lisp=:
 
 #+begin_src lisp
-(defpackage #:todos/forms
+;;;; The todo forms. Each one takes its fields, labels and rules from the
+;;;; TODO model.
+
+(defpackage #:todos/changesets
   (:use #:cl)
-  (:local-nicknames (#:s #:shiso)
-                    (#:models #:todos/models))
-  (:export #:make-add-form #:make-edit-form))
+  (:local-nicknames (#:s #:shiso))
+  (:export #:add-todo-changeset
+           #:edit-todo-changeset))
 
-(in-package #:todos/forms)
+(in-package #:todos/changesets)
 
-(defun make-add-form (&key data)
-  "Add form exposes only TITLE; DONE stays at its model default."
-  (s:make-model-form 'todo
-                     :fields (list 'models:title)
-                     :data data))
+;;; The add form exposes only TITLE; DONE stays at its model default.
+(s:define-changeset add-todo-changeset ()
+  (:model todo :fields (title)))
 
-(defun make-edit-form (todo &key data)
-  "Edit form exposes every editable field. Initial values come from
-the instance when DATA is nil."
-  (s:make-model-form 'todo :instance todo :data data))
+;;; The edit form exposes every editable field: TITLE and DONE.
+(s:define-changeset edit-todo-changeset ()
+  (:model todo))
 #+end_src
 
-Two form shapes, one model:
+Two changesets, one model:
 
-- *Add* — only =title= (done defaults to false in the model).
-- *Edit* — every editable field, bound to an existing instance so
-  sticky initial values come for free.
+- *Add* accepts only =title=. =done= keeps its model default.
+- *Edit* accepts every editable field.
 
-=:data= is the submitted body alist. Prefer
-=shiso:request-form-data= in controllers (string keys, ready for
-field lookup) over =parse-body-params=.
+=(:model todo)= takes the fields, labels, lengths and rules from the
+model. You create a changeset with =shiso:cast=:
+
+- Leave out =:data= to show a form.
+- Pass =:data (shiso:request-params)= to check a submission.
+- Pass =:instance= to prefill from a record and to update it.
+
+See [[file:../reference/changesets.org][reference: changesets]] for the rest.
 
 * Step 5 — Hypermedia: form components and page shell
 
 ** Form components
 
-=src/modules/todos/hypermedia/form-components.lisp= owns field
-markup. The contract is =shiso:field-context= — a plist with
-=:name-string=, =:label=, =:value=, =:errors=, =:widget=, and
-friends. Edit =ac-field= to restyle every form in the module.
+A changeset renders no HTML.
+=src/modules/todos/hypermedia/form-components.lisp= owns the markup. It
+reads =shiso:field-context=, a plist with =:name-string=, =:label=,
+=:value=, =:errors=, =:widget= and more.
 
 #+begin_src lisp
 ;;;; Form components owned by the todo example.
 ;;;;
 ;;;; Same contract as the scaffolded skeleton/app form-components:
-;;;; data from `shiso:field-context', markup here.
+;;;; data from `shiso:field-context', markup here. Edit `control' and
+;;;; `ac-field' to restyle every form field in this app.
 
 (defpackage #:todos/hypermedia/form-components
   (:use #:cl)
   (:local-nicknames (#:ah #:almighty-html)
                     (#:s  #:shiso))
+  (:import-from #:shiso
+                #:ac-csrf-input)
   (:export #:ac-csrf-input
+           #:ac-errors
            #:ac-field
            #:ac-fields))
 
 (in-package #:todos/hypermedia/form-components)
 
-(ah:define-component ac-csrf-input (&key children)
-  "Hidden `_csrf_token' input for the current session."
+(ah:define-component ac-errors (&key errors class children)
+  "A list of ERRORS, or nothing when there are none."
   (declare (ignore children))
-  (let ((token (and s:*request* (s:csrf-token-value))))
-    (when token
-      (ah:</> (input :type "hidden" :name "_csrf_token" :value token)))))
+  (when errors
+    (ah:</> (ul :class class
+              (loop :for message :in errors
+                    :collect (ah:</> (li message)))))))
 
-(defun field-value-string (widget value)
-  (typecase value
-    (null "")
-    (string value)
-    (local-time:timestamp
-     (if (eq widget :date)
-         (local-time:format-timestring
-          nil value :format '(:year "-" (:month 2) "-" (:day 2)))
-         (local-time:format-timestring
-          nil value :format '(:year "-" (:month 2) "-" (:day 2) "T"
-                              (:hour 2) ":" (:min 2) ":" (:sec 2)))))
-    (t (princ-to-string value))))
-
-(defun select-control (field-name value choices)
-  (let ((opts (loop :for (choice-value . choice-label) :in choices
-                    :for val := (string-downcase (symbol-name choice-value))
-                    :for selectedp := (and value
-                                           (string-equal
-                                            val
-                                            (if (keywordp value)
-                                                (symbol-name value)
-                                                (princ-to-string value))))
-                    :collect (if selectedp
-                                 (ah:</> (option :value val :selected t choice-label))
-                                 (ah:</> (option :value val choice-label))))))
-    (ah:</> (select :name field-name :id field-name
-              (ah:</> (option :value "" "---"))
-              opts))))
+(defun control (field)
+  "The form control for FIELD, a `shiso:field-context' plist. Its :value is
+already formatted for HTML, and is empty for a password."
+  (let ((name (getf field :name-string))
+        (value (getf field :value))
+        (widget (getf field :widget))
+        (max-length (getf field :max-length)))
+    (case widget
+      (:textarea
+       (ah:</> (textarea :name name :id name :maxlength max-length value)))
+      (:checkbox
+       (ah:</> (input :type "checkbox" :name name :id name
+                 :checked (getf field :checkedp))))
+      (:select
+       (ah:</> (select :name name :id name
+                 (option :value "" "---")
+                 (loop :for choice :in (getf field :choices)
+                       :collect (ah:</>
+                                 (option :value (getf choice :value)
+                                   :selected (getf choice :selectedp)
+                                   (getf choice :label)))))))
+      (t
+       (ah:</> (input :type (case widget
+                              ((:email :url :number :date :datetime-local
+                                :password :hidden)
+                               (string-downcase (symbol-name widget)))
+                              (t "text"))
+                 :name name :id name
+                 ;; A password is never sent back to the page.
+                 :value (unless (eq widget :password) value)
+                 :maxlength max-length
+                 ;; Without a step, browsers reject a time with seconds.
+                 :step (when (eq widget :datetime-local) "1")))))))
 
 (ah:define-component ac-field (&key field children)
-  "One form field from a `shiso:field-context' plist. CHILDREN replace the control."
-  (let* ((field-name  (getf field :name-string))
-         (label-text  (getf field :label))
-         (help-text   (getf field :help-text))
-         (errors      (getf field :errors))
-         (value       (getf field :value))
-         (widget      (getf field :widget))
-         (row-id      (concatenate 'string "form-row-" field-name))
-         (wrap-class  (if errors "field has-errors" "field"))
-         (error-block (when errors
-                        (ah:</> (ul :class "field-errors"
-                                  (loop :for e :in errors
-                                        :collect (ah:</> (li e)))))))
-         (help-block  (when help-text
-                        (ah:</> (p :class "help-text" help-text))))
-         (control
-           (or children
-               (case widget
-                 (:textarea
-                  (ah:</> (textarea :name field-name :id field-name
-                            (field-value-string widget value))))
-                 (:checkbox
-                  (ah:</> (input :type "checkbox" :name field-name
-                            :id field-name :checked value)))
-                 (:select
-                  (select-control field-name value (getf field :choices)))
-                 (:password
-                  (ah:</> (input :type "password" :name field-name
-                            :id field-name)))
-                 (:hidden
-                  (ah:</> (input :type "hidden" :name field-name
-                            :id field-name
-                            :value (field-value-string widget value))))
-                 ((:email :url :number :date :datetime-local)
-                  (ah:</> (input :type (string-downcase (symbol-name widget))
-                            :name field-name :id field-name
-                            :value (field-value-string widget value))))
-                 (t
-                  (ah:</> (input :type "text" :name field-name
-                            :id field-name
-                            :value (field-value-string widget value))))))))
+  "One form field: the wrapper, label, help text and errors around a control.
+FIELD is a `shiso:field-context' plist. CHILDREN, when given, replace the
+control."
+  (let* ((name (getf field :name-string))
+         (label-text (getf field :label))
+         (help-text (getf field :help-text))
+         (errors (getf field :errors))
+         (widget (getf field :widget))
+         (row-id (concatenate 'string "form-row-" name))
+         (wrap-class (if errors "field has-errors" "field"))
+         (error-block (ah:</> (ac-errors :class "field-errors" :errors errors)))
+         (help-block (when help-text
+                       (ah:</> (p :class "help-text" help-text))))
+         (input (or children (control field))))
     (case widget
-      (:hidden (if children
-                   (ah:</> (div :class wrap-class :id row-id
-                             control error-block))
-                   control))
+      ;; A hidden input has no label, but its errors must still show.
+      (:hidden (ah:</> (<> input error-block)))
+      ;; A checkbox's label wraps the control and follows it.
       (:checkbox
-       (let ((labelled (ah:</> (label control " " label-text))))
-         (ah:</> (div :class wrap-class :id row-id
-                   labelled
-                   help-block
-                   error-block))))
+       (ah:</> (div :class wrap-class :id row-id
+                 (label input " " label-text)
+                 help-block
+                 error-block)))
       (t
-       (let ((label-el (ah:</> (label :for field-name label-text))))
-         (ah:</> (div :class wrap-class :id row-id
-                   label-el
-                   control
-                   help-block
-                   error-block)))))))
+       (ah:</> (div :class wrap-class :id row-id
+                 (label :for name label-text)
+                 input
+                 help-block
+                 error-block))))))
 
-(ah:define-component ac-fields (&key form children)
-  "Every field of FORM, rendered with `ac-field' in declaration order."
+(ah:define-component ac-fields (&key changeset children)
+  "The errors and fields of CHANGESET, in declaration order. Put them inside
+your own <form> with `ac-csrf-input' and a submit button."
   (declare (ignore children))
   (ah:</>
    (<>
-     (loop :for f :in (s:form-fields form)
-           :collect (ac-field :field (s:field-context form f))))))
+     (ac-errors :class "field-errors" :errors (s:non-field-errors changeset))
+     (loop :for field :in (s:changeset-field-contexts changeset)
+           :collect (ac-field :field field)))))
 #+end_src
 
-Three components:
+| Component       | Role                                                 |
+|-----------------+------------------------------------------------------|
+| =ac-csrf-input= | Hidden =_csrf_token= for POST forms, from Shiso      |
+| =ac-errors=     | A list of error messages                             |
+| =ac-field=      | One field from a =field-context= plist               |
+| =ac-fields=     | Every field of a changeset through =ac-field=        |
 
-| Component       | Role                                              |
-|-----------------+---------------------------------------------------|
-| =ac-csrf-input= | Hidden =_csrf_token= for POST forms               |
-| =ac-field=      | One field from a =field-context= plist            |
-| =ac-fields=     | Loop every field of a form through =ac-field=     |
-
-Pass =:children= to =ac-field= to replace only the control while
-keeping label/error chrome. For fully custom layouts (the compact
-add bar below), read =field-context= yourself and write the HTML.
+Pass children to =ac-field= to replace the control and keep the label and
+errors. For a custom layout, such as the add bar below, read
+=field-context= yourself and write the HTML.
 
 ** Page shell
 
@@ -382,8 +368,8 @@ Use =uiop:define-package= (not =cl:defpackage=) so
 
 =src/modules/todos/controllers.lisp= uses three layers:
 
-1. *Form object* — validate, coerce, sticky values, errors.
-2. *field-context* — headless plist for a single field.
+1. *Changeset* — cast and validate the input, then save it.
+2. *field-context* — the value, errors and label of one field, as data.
 3. *Components / hand markup* — the compact add form keeps its
    inline design by reading the context and writing its own input;
    the edit page uses =ac-fields=.
@@ -394,7 +380,7 @@ Use =uiop:define-package= (not =cl:defpackage=) so
   (:local-nicknames (#:s #:shiso)
                     (#:ah #:almighty-html)
                     (#:models #:todos/models)
-                    (#:forms #:todos/forms)
+                    (#:changesets #:todos/changesets)
                     (#:hy #:todos/hypermedia))
   (:export #:index #:create #:edit #:update #:toggle #:destroy))
 
@@ -477,12 +463,12 @@ Note again the two =</>= rules from part 2:
 ** Pages: compact add form vs stacked edit form
 
 #+begin_src lisp
-(defun add-form-markup (form)
-  "Compact inline add form. `field-context' supplies sticky value and
-errors without `render-form''s labeled field chrome."
-  (let* ((ctx (s:field-context form 'models:title))
+(defun add-form-markup (changeset)
+  "Compact inline add form. It writes its own markup from `field-context',
+which supplies the submitted value and the errors."
+  (let* ((ctx (s:field-context changeset 'models:title))
          (name-str (getf ctx :name-string))
-         (value (or (getf ctx :value) ""))
+         (value (getf ctx :value))
          (errors (getf ctx :errors))
          (error-block (when errors
                         (ah:</> (ul :class "field-errors"
@@ -496,11 +482,11 @@ errors without `render-form''s labeled field chrome."
        (button :type "submit" "Add")
        error-block))))
 
-(defun index-page (add-form)
+(defun index-page (add-changeset)
   (let* ((todos (models:all-todos))
          (list-content (cond ((null todos) (empty-state))
                              (t (todo-list todos))))
-         (add-markup (add-form-markup add-form)))
+         (add-markup (add-form-markup add-changeset)))
     (render
      "Todos"
      (ah:</>
@@ -510,14 +496,14 @@ errors without `render-form''s labeled field chrome."
         list-content
         (session-controls))))))
 
-(defun edit-page (id-str form)
+(defun edit-page (id-str changeset)
   "Stacked edit form: app-owned `ac-fields' + CSRF + submit."
   (let ((form-body
           (ah:</>
            (form :class "edit" :method "POST"
                  :action (s:url "todos:update" :id id-str)
              (hy:ac-csrf-input)
-             (hy:ac-fields :form form)
+             (hy:ac-fields :changeset changeset)
              (button :type "submit" "Save")))))
     (render
      "Edit todo"
@@ -528,33 +514,28 @@ errors without `render-form''s labeled field chrome."
         (a :href (s:url "todos:index") "Back to list"))))))
 #+end_src
 
-This is the point of headless forms:
+The changeset supplies data, and you choose the markup:
 
-- *Add bar* — keep the tutorial's compact flex layout; pull sticky
-  value and errors from =field-context=; write the =<input>= yourself.
-- *Edit page* — drop =ac-fields= inside a hand-written =<form>= with
-  CSRF and a submit button. Labels, checkboxes, help text, and errors
-  come from the component.
-
-=shiso:render-form= would also work for edit (and injects CSRF
-itself), but it owns the whole =<form>= chrome. For designed pages,
-=field-context= + components is the usual path; =render-form= is for
-admin and prototypes.
+- *Add bar* — keep the compact flex layout. Read the value and errors
+  from =field-context=, and write the =<input>= yourself.
+- *Edit page* — put =ac-fields= inside your own =<form>=, with the CSRF
+  token and a submit button.
 
 ** Route handlers
 
 #+begin_src lisp
 (defun index ()
-  (index-page (forms:make-add-form)))
+  (index-page (s:cast 'changesets:add-todo-changeset)))
 
 (defun create ()
-  (let ((form (forms:make-add-form :data (s:request-form-data))))
+  (let ((changeset (s:cast 'changesets:add-todo-changeset
+                           :data (s:request-params))))
     (cond
-      ((s:validate-form form)
-       (s:save-form form)
+      ((s:validate-changeset changeset)
+       (s:save-changeset changeset)
        (s:redirect-response (s:url "todos:index")))
       (t
-       (index-page form)))))
+       (index-page changeset)))))
 
 (defun edit (id-str)
   (let ((todo (models:find-todo (parse-integer id-str :junk-allowed t))))
@@ -562,7 +543,8 @@ admin and prototypes.
       ((null todo)
        (s:http-response "Todo not found." :code 404))
       (t
-       (edit-page id-str (forms:make-edit-form todo))))))
+       (edit-page id-str (s:cast 'changesets:edit-todo-changeset
+                                 :instance todo))))))
 
 (defun update (id-str)
   (let ((todo (models:find-todo (parse-integer id-str :junk-allowed t))))
@@ -570,13 +552,15 @@ admin and prototypes.
       ((null todo)
        (s:http-response "Todo not found." :code 404))
       (t
-       (let ((form (forms:make-edit-form todo :data (s:request-form-data))))
+       (let ((changeset (s:cast 'changesets:edit-todo-changeset
+                                :instance todo
+                                :data (s:request-params))))
          (cond
-           ((s:validate-form form)
-            (s:save-form form)
+           ((s:validate-changeset changeset)
+            (s:save-changeset changeset)
             (s:redirect-response (s:url "todos:index")))
            (t
-            (edit-page id-str form))))))))
+            (edit-page id-str changeset))))))))
 
 (defun toggle (id-str)
   (let* ((id (parse-integer id-str :junk-allowed t))
@@ -591,10 +575,9 @@ admin and prototypes.
     (s:redirect-response (s:url "todos:index"))))
 #+end_src
 
-=create= and =update= share the same shape: build form from
-=request-form-data= → =validate-form= → =save-form= + redirect, or
-re-render with the failed form (sticky values + errors already on
-it). Blank titles no longer vanish silently.
+=create= and =update= share one shape. Cast the request parameters,
+validate, then save and redirect. When validation fails, render the same
+changeset again: it holds the submitted values and the errors.
 
 Every state-changing handler ends with =redirect-response= on
 success — post-redirect-get prevents the "resubmit form?" prompt
@@ -683,13 +666,13 @@ Each state-changing form carries a hidden =_csrf_token= input
 | Piece              | Role                                              |
 |--------------------+---------------------------------------------------|
 | Model + admin      | Schema, validators, auto-CRUD at =/admin/todo/=   |
-| Form constructors  | Which fields each view exposes                    |
-| =field-context=    | Headless sticky values, errors, widget            |
+| Changesets         | Which fields each view accepts                    |
+| =field-context=    | Values, errors and widgets as data                |
 | =ac-field= / friends | App-owned markup over that data                 |
 | Controllers        | validate → save → redirect \| re-render           |
 
 Every state-changing route is CSRF-protected. Creates and updates
-run through model forms. Markup for designed pages lives in your
+run through changesets. Markup for designed pages lives in your
 hypermedia components, not the framework.
 
 * Where to next
@@ -701,6 +684,6 @@ hypermedia components, not the framework.
   for relationship patterns.
 - *Read the polls tutorial.* It covers admin customisation, named
   URL helpers, and testing in more depth.
-- *Forms reference.* [[file:../reference/forms.org][Reference: forms]] covers
-  =field-context=, widgets, and style-dispatched rendering.
+- *Changesets reference.* [[file:../reference/changesets.org][Reference: changesets]] covers
+  field types, cross-field checks and =field-context=.
 - *CSRF how-to.* [[file:../how-to/render-a-form-with-csrf.org][How to render a form with CSRF]].

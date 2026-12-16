@@ -1,0 +1,282 @@
+#+TITLE: Reference: changesets
+#+OPTIONS: toc:2 num:nil
+
+Package: =shiso/changesets=. The main symbols are also exported from
+=shiso=.
+
+A /changeset/ holds the fields you accept, the data someone submitted,
+and what validating that data found. It checks input and saves records.
+It renders no HTML: you write the markup, using plain data from
+=field-context=.
+
+* The shortest example
+
+#+begin_src lisp
+(shiso:define-changeset contact-changeset
+    ((name :max-length 100)
+     (email :type :email)
+     (message :type :text)))
+
+(let ((changeset (shiso:cast 'contact-changeset
+                             :data (shiso:request-params))))
+  (if (shiso:validate-changeset changeset)
+      (shiso:cleaned-value changeset 'email)
+      (shiso:changeset-errors changeset)))
+#+end_src
+
+* =define-changeset=  /macro/
+
+#+begin_src lisp
+(define-changeset NAME (FIELD-SPEC*) OPTION*)
+#+end_src
+
+=NAME= becomes a class that you can specialize methods on. Each
+=FIELD-SPEC= is =(field-name . field-options)=.
+
+** Field options
+
+| =:type=                 | =:string= (default), =:text=, =:email=, =:integer=, =:boolean=, =:choice=, =:date=, =:datetime= |
+| =:requiredp=            | =T= by default, except for =:boolean=                              |
+| =:max-length=           | Longest allowed text                                               |
+| =:choices=              | List of values or =(value . "Label")= pairs; sets the type to =:choice= |
+| =:validators=           | List of [[file:validators.org][validator designators]]                                     |
+| =:widget=               | Control to render, such as =:password= or =:hidden=                |
+| =:label=, =:label-id=   | Label text, and its optional message ID                            |
+| =:help-text=, =:help-id= | Help text, and its optional message ID                            |
+| =:default=, =:initial=  | Value shown before anything is submitted                           |
+| =:virtual=              | =T= to never save the field to the model                           |
+
+Shiso evaluates the options on each =cast=, so =:choices= and
+=:default= can come from a variable or a function call.
+
+** Choices
+
+Write the list out, or give a form that returns it:
+
+#+begin_src lisp
+(role   :choices (:admin :editor))              ; labels "Admin", "Editor"
+(status :choices ((draft . "Draft")))           ; no quote needed
+(topic  :choices *topics*)                      ; a variable
+(plan   :choices (available-plans))             ; a function call
+#+end_src
+
+A list that starts with a symbol that is not a keyword is a function call.
+Write =(admin editor)= as ='(admin editor)=.
+
+** Model-backed changesets
+
+#+begin_src lisp
+(shiso:define-changeset account-changeset
+    ((email :help-text "We send receipts here.")        ; override
+     (password :widget :password :virtual t)            ; add
+     (password-confirm :widget :password :virtual t))
+  (:model account :fields (email nickname))
+  (:clean (changeset)
+    (unless (equal (shiso:cleaned-value changeset 'password)
+                   (shiso:cleaned-value changeset 'password-confirm))
+      (shiso:add-error changeset 'password-confirm
+                       "Passwords do not match."))))
+#+end_src
+
+=(:model NAME &key FIELDS EXCLUDE)= takes fields from a
+[[file:models.org][=define-model=]] definition. Without =:fields=, you get every editable
+field. Shiso reads each field's column type, length, choices, blank
+rule, validators, widget, label and help text.
+
+A field spec with a model field's name overrides that field. A spec with
+any other name adds a virtual field. A =:validators= override adds to
+the model's validators. A validator with the same name replaces the
+model's one.
+
+Shiso signals an error when =:fields= or =:exclude= names a field that
+the model lacks. A typo therefore cannot expose a field you meant to
+exclude.
+
+** Cross-field checks
+
+The =(:clean (changeset) body…)= option runs after the field checks.
+Report problems with =add-error=. The return value of the body has no
+effect.
+
+You can also write a =validate-changeset= method for the class. It runs
+after the =:clean= body, if there is one:
+
+#+begin_src lisp
+(defmethod shiso:validate-changeset ((changeset contact-changeset))
+  (when (search "http://" (or (shiso:cleaned-value changeset 'message) ""))
+    (shiso:add-error changeset nil "Links are not allowed.")))
+#+end_src
+
+A field with errors has no cleaned value, so check for =NIL=.
+
+* Creating a changeset
+
+** =cast=  /function/
+
+#+begin_src lisp
+(cast NAME &key data instance) => changeset
+#+end_src
+
+- Leave out =:data= to show an empty form.
+- Pass =:instance= to prefill from a record, and to update it later.
+- Pass =:data= for submitted input, even when the input is empty.
+
+=:data= is an alist with string or symbol keys.
+
+** =make-model-changeset=  /function/
+
+#+begin_src lisp
+(make-model-changeset MODEL-NAME &key fields exclude data instance)
+#+end_src
+
+Use this when you learn the model only at run time, as the admin does.
+=MODEL-NAME= is a symbol or a string.
+
+** =request-params=  /function/
+
+Returns the current request's body parameters for =:data=.
+
+* Validating
+
+** =validate-changeset=  /generic function/
+
+Casts and checks each field, then runs your cross-field checks. Returns
+true when there are no errors.
+
+Shiso handles each field in three steps:
+
+1. *Cast.* Convert the text to the field's type. Text that does not fit
+   becomes a field error.
+2. *Check.* A blank required field gets "This field is required." A blank
+   field runs no validators. Otherwise, the validators run.
+3. *Compare.* Your =:clean= body or method runs.
+
+** Casting rules
+
+| Type         | Accepts                                                  | Cleaned value         |
+|--------------+----------------------------------------------------------+-----------------------|
+| =:string=, =:email= | Any text, trimmed                                  | String                |
+| =:text=      | Any text, trimmed, with =LF= line endings                | String                |
+| =:integer=   | Digits with an optional sign, within 64 bits             | Integer               |
+| =:boolean=   | Anything; ="false"=, ="0"=, ="off"= and ="no"= are false | =T= or =NIL=          |
+| =:choice=    | A declared choice; never interns the text                | The declared value    |
+| =:date=      | =YYYY-MM-DD=                                             | =local-time:timestamp= |
+| =:datetime=  | A date, with an optional time and offset                 | =local-time:timestamp= |
+
+Shiso never trims a =:password= widget's value. A time without an offset
+is in =local-time:*default-timezone*=.
+
+Implied validators cover =:max-length=, the =:email= format and
+=:choices=. Shiso skips an implied validator that you declare yourself.
+
+** Results
+
+| =(changeset-validp CS)=     | True after a validation with no errors          |
+| =(cleaned-value CS NAME)=   | The value; a second value says whether it exists |
+| =(field-errors CS NAME)=    | Error strings for one field                     |
+| =(non-field-errors CS)=     | Errors for the changeset as a whole             |
+| =(changeset-errors CS)=     | Alist of all errors; =:__all__= comes last      |
+| =(add-error CS NAME MESSAGE)= | Add an error; =NIL= as =NAME= means the whole changeset |
+
+=NAME= is a symbol or a string, from any package. You can =setf=
+=cleaned-value=, for example to keep a record that =:clean= looked up.
+
+* Saving
+
+** =save-changeset=  /function/
+
+#+begin_src lisp
+(save-changeset CHANGESET &rest server-values) => record
+#+end_src
+
+Updates the changeset's =:instance=, or creates a record when there is
+none. It signals an error when the changeset is not valid.
+
+It writes only the changeset's model fields. A request therefore cannot
+set other columns, such as =id=. Pass values that your code computes as
+a plist:
+
+#+begin_src lisp
+(shiso:save-changeset changeset
+                      :password-hash (shiso:hash-password password))
+#+end_src
+
+Never build that plist from submitted data.
+
+Two rules protect stored data:
+
+- A blank =:password= field keeps the stored value on update.
+- A blank value in a nullable column becomes =NULL=.
+
+* Rendering
+
+** =field-context=  /function/
+
+#+begin_src lisp
+(field-context CHANGESET NAME) => plist
+#+end_src
+
+| Key            | Value                                                 |
+|----------------+-------------------------------------------------------|
+| =:name=        | The field's symbol                                    |
+| =:name-string= | Lowercase name, for =name== and =id==                 |
+| =:type=        | Field type                                            |
+| =:label=       | Translated label                                      |
+| =:help-text=   | Translated help text, or =NIL=                        |
+| =:value=       | String for the control; empty for a password          |
+| =:checkedp=    | For a checkbox, true when ticked                      |
+| =:errors=      | Error strings, or =NIL=                               |
+| =:requiredp=   | True when the field cannot be blank                   |
+| =:widget=      | Widget keyword                                        |
+| =:max-length=  | Longest allowed text, or =NIL=                        |
+| =:choices=     | =(:value STRING :label STRING :selectedp BOOLEAN)= plists |
+
+=:value= holds the submitted text after a submission. Before one, it
+holds the record's value or the default.
+
+** =changeset-field-contexts=  /function/
+
+The =field-context= of every field, in order.
+
+** =ac-csrf-input=  /component/
+
+#+begin_src lisp
+(shiso:ac-csrf-input)
+#+end_src
+
+The hidden CSRF token input. Put it in every form that changes state.
+See [[file:../how-to/render-a-form-with-csrf.org][how-to: render a form with CSRF]].
+
+** A minimal form
+
+#+begin_src lisp
+(almighty-html:define-component ac-contact-form (&key changeset)
+  (almighty-html:</>
+   (form :method "POST" :action "/contact"
+     (shiso:ac-csrf-input)
+     (loop :for field :in (shiso:changeset-field-contexts changeset)
+           :collect (almighty-html:</>
+                     (p (label (getf field :label)
+                          (input :name (getf field :name-string)
+                                 :value (getf field :value)))
+                        (span (format nil "~{~A ~}" (getf field :errors))))))
+     (button :type "submit" "Send"))))
+#+end_src
+
+New applications include fuller components in
+=src/hypermedia/form-components.lisp=. The built-in examples are
+=src/admin/components.lisp= and =src/auth/components.lisp=.
+
+* Your own field type
+
+Define how to cast it, then use it as a =:type=:
+
+#+begin_src lisp
+(defmethod shiso:cast-field-value ((type (eql :zip-code)) raw field)
+  (if (and (stringp raw) (cl-ppcre:scan "^[0-9]{3}-[0-9]{4}\\z" raw))
+      raw
+      (shiso:invalid-value "Enter a postal code, such as 100-0001.")))
+#+end_src
+
+To use it for model fields, tie it to their widget with
+=(shiso:register-widget-type :zip-code :zip-code)=.

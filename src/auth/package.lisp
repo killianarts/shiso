@@ -33,6 +33,9 @@
                 #:staff-required
                 #:*login-url*
                 #:*post-login-redirect*)
+  (:import-from #:shiso/auth/changesets
+                #:login-changeset
+                #:signup-changeset)
   (:import-from #:shiso/auth/createsuperuser
                 #:create-superuser
                 #:superuser-error)
@@ -71,6 +74,9 @@
    #:staff-required
    #:*login-url*
    #:*post-login-redirect*
+   ;; Changesets behind the login and signup pages
+   #:login-changeset
+   #:signup-changeset
    ;; Management
    #:create-superuser
    #:superuser-error))

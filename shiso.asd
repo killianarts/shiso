@@ -109,13 +109,15 @@
                                (:file "define-model")
                                (:file "shortcuts")
                                (:file "package")))
-                 ;; Forms
-                 (:module "forms" :serial t
+                 ;; Shared HTML components, such as the CSRF input
+                 (:file "components")
+                 ;; Changesets: casting and validating input, without markup
+                 (:module "changesets" :serial t
                   :components ((:file "fields")
-                               (:file "form")
+                               (:file "inherit")
+                               (:file "changeset")
+                               (:file "persist")
                                (:file "context")
-                               (:file "model-form")
-                               (:file "rendering")
                                (:file "package")))
                  ;; Auth (defined before admin so admin can guard with :staff)
                  (:module "auth" :serial t
@@ -123,7 +125,8 @@
                                (:file "user")
                                (:file "session")
                                (:file "guards")
-                               (:file "forms")
+                               (:file "changesets")
+                               (:file "components")
                                (:file "controllers")
                                (:file "routes")
                                (:file "createsuperuser")
@@ -159,7 +162,7 @@
                  (:file "i18n")
                  (:file "sitemaps")
                  (:file "validators")
-                 (:file "forms")
+                 (:file "changesets")
                  (:file "admin")
                  (:file "auth")
                  (:file "static")
@@ -176,7 +179,7 @@
                                    :shiso/t/i18n
                                    :shiso/t/sitemaps
                                    :shiso/t/validators
-                                   :shiso/t/forms
+                                   :shiso/t/changesets
                                    :shiso/t/admin
                                    :shiso/t/auth
                                    :shiso/t/static

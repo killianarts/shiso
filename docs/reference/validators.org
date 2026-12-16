@@ -4,8 +4,8 @@
 Package: =shiso/validators=.
 
 A validator is a one-argument function returning =NIL= on success or
-a string on failure. Designators are also accepted in slot
-=:validators= lists and form-field =:validators= initargs.
+a string on failure. Use designators in the =:validators= lists of
+model slots and [[file:changesets.org][changeset]] fields.
 
 * Designator forms
 
@@ -37,8 +37,8 @@ list means all passed.
 (shiso/validators:not-blank VALUE) => error-string or NIL
 #+end_src
 
-Empty string or =NIL= fails. =0= passes. Used by the form layer's
-auto-required logic.
+=NIL=, the empty string and whitespace-only strings fail. =0= passes.
+Changesets use its message for blank required fields.
 
 The returned string goes through =shiso:translate= (id
 =validators-not-blank=) with the English sentence as =:default=.
@@ -55,8 +55,8 @@ Rejects strings longer than =N=.
 
 ** =min-length=  /factory/
 
-Rejects strings shorter than =N=. Empty strings pass for =N > 0=
-only if you have =not-blank= /off/.
+Rejects strings shorter than =N=. A changeset runs no validators on a
+blank field.
 
 ** =min-value=, =max-value=  /factories/
 
@@ -81,8 +81,8 @@ A simple regex check; not RFC 5322. Sufficient for typo-catching.
 (shiso/validators:one-of CHOICES) => validator
 #+end_src
 
-Asserts =VALUE= is =member= of =CHOICES= (under =equal=). The form
-layer auto-applies this for choice-fields.
+Asserts =VALUE= is =member= of =CHOICES= (under =equal=). Changesets
+apply it to fields that have =:choices=.
 
 * Writing your own
 
@@ -95,10 +95,9 @@ layer auto-applies this for choice-fields.
 (shiso:define-model widget
     ((count :field-type :integer :validators (even-only))))
 
-;; in a form
-(make-instance 'shiso/forms:integer-field
-               :name 'count
-               :validators (list 'even-only))
+;; in a changeset
+(shiso:define-changeset order
+    ((count :type :integer :validators (even-only))))
 #+end_src
 
 Factories work the same way — return a closure that closes over the
@@ -119,4 +118,4 @@ parameter:
 * See also
 
 - [[file:models.org][Reference: models]] — =:validators= on slots.
-- [[file:forms.org][Reference: forms]] — =:validators= on form fields.
+- [[file:changesets.org][Reference: changesets]] — =:validators= on changeset fields.

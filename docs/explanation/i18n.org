@@ -76,10 +76,10 @@ stable msgid at =define-model= time, look it up when the form is
 
 * When translation happens
 
-=define-model= and =make-login-form= store strings. They do not call
+=define-model= and =define-changeset= store strings. They do not call
 =translate=. The call sites that /do/ are:
 
-- Form rendering (=field-label=, help text, choice labels, submit).
+- Form rendering (=field-context= labels, help text and choice labels).
 - Validators, at validation time (the request locale is already bound).
 - Admin chrome and auth page titles.
 

@@ -12,6 +12,7 @@
                 #:admin-readonly
                 #:admin-per-page
                 #:admin-ordering
+                #:admin-changeset
                 #:*admin-registry*
                 #:register-admin
                 #:get-admin
@@ -36,6 +37,7 @@
    #:admin-readonly
    #:admin-per-page
    #:admin-ordering
+   #:admin-changeset
    #:*admin-registry*
    #:register-admin
    #:get-admin

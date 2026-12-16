@@ -3,7 +3,7 @@
   (:local-nicknames (#:s #:shiso)
                     (#:ah #:almighty-html)
                     (#:models #:todos/models)
-                    (#:forms #:todos/forms)
+                    (#:changesets #:todos/changesets)
                     (#:hy #:todos/hypermedia))
   (:export #:index
            #:create
@@ -69,13 +69,12 @@
           (a :href "/signup" "create an account")
           " to keep tasks across visits."))))))
 
-(defun add-form-markup (form)
-  "Compact inline add form. Uses `field-context' so sticky values and
-errors still flow through the form object without `render-form''s full
-labeled field chrome."
-  (let* ((ctx (s:field-context form 'models:title))
+(defun add-form-markup (changeset)
+  "Compact inline add form. It writes its own markup from `field-context',
+which supplies the submitted value and the errors."
+  (let* ((ctx (s:field-context changeset 'models:title))
          (name-str (getf ctx :name-string))
-         (value (or (getf ctx :value) ""))
+         (value (getf ctx :value))
          (errors (getf ctx :errors))
          (error-block (when errors
                         (ah:</> (ul :class "field-errors"
@@ -89,11 +88,11 @@ labeled field chrome."
        (button :type "submit" "Add")
        error-block))))
 
-(defun index-page (add-form)
+(defun index-page (add-changeset)
   (let* ((todos (models:all-todos))
          (list-content (cond ((null todos) (empty-state))
                              (t (todo-list todos))))
-         (add-markup (add-form-markup add-form)))
+         (add-markup (add-form-markup add-changeset)))
     (render
      "Todos"
      (ah:</>
@@ -103,14 +102,14 @@ labeled field chrome."
         list-content
         (session-controls))))))
 
-(defun edit-page (id-str form)
+(defun edit-page (id-str changeset)
   "Stacked edit form: app-owned `ac-fields' + CSRF + submit."
   (let ((form-body
           (ah:</>
            (form :class "edit" :method "POST"
                  :action (s:url "todos:update" :id id-str)
              (hy:ac-csrf-input)
-             (hy:ac-fields :form form)
+             (hy:ac-fields :changeset changeset)
              (button :type "submit" "Save")))))
     (render
      "Edit todo"
@@ -124,16 +123,17 @@ labeled field chrome."
 ;;; Controllers
 
 (defun index ()
-  (index-page (forms:make-add-form)))
+  (index-page (s:cast 'changesets:add-todo-changeset)))
 
 (defun create ()
-  (let ((form (forms:make-add-form :data (s:request-form-data))))
+  (let ((changeset (s:cast 'changesets:add-todo-changeset
+                           :data (s:request-params))))
     (cond
-      ((s:validate-form form)
-       (s:save-form form)
+      ((s:validate-changeset changeset)
+       (s:save-changeset changeset)
        (s:redirect-response (s:url "todos:index")))
       (t
-       (index-page form)))))
+       (index-page changeset)))))
 
 (defun edit (id-str)
   (let ((todo (models:find-todo (parse-integer id-str :junk-allowed t))))
@@ -141,7 +141,8 @@ labeled field chrome."
       ((null todo)
        (s:http-response "Todo not found." :code 404))
       (t
-       (edit-page id-str (forms:make-edit-form todo))))))
+       (edit-page id-str (s:cast 'changesets:edit-todo-changeset
+                                 :instance todo))))))
 
 (defun update (id-str)
   (let ((todo (models:find-todo (parse-integer id-str :junk-allowed t))))
@@ -149,13 +150,15 @@ labeled field chrome."
       ((null todo)
        (s:http-response "Todo not found." :code 404))
       (t
-       (let ((form (forms:make-edit-form todo :data (s:request-form-data))))
+       (let ((changeset (s:cast 'changesets:edit-todo-changeset
+                                :instance todo
+                                :data (s:request-params))))
          (cond
-           ((s:validate-form form)
-            (s:save-form form)
+           ((s:validate-changeset changeset)
+            (s:save-changeset changeset)
             (s:redirect-response (s:url "todos:index")))
            (t
-            (edit-page id-str form))))))))
+            (edit-page id-str changeset))))))))
 
 (defun toggle (id-str)
   (let* ((id (parse-integer id-str :junk-allowed t))
