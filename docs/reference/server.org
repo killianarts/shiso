@@ -76,11 +76,12 @@ Wrap =INNER-APP= with Shiso's standard middleware stack:
 request timing (Server-Timing header, access log)
   └─ HTTP errors (error pages, debug pages)
        └─ uploads (request size limit, multipart reader)
-            └─ session middleware (DBI-backed via Mito's connection)
-                 └─ locale middleware (cookie / Accept-Language → *locale*)
-                      └─ CSRF middleware
-                           └─ request transaction (POST, PUT, PATCH, DELETE)
-                                └─ INNER-APP
+            └─ cache headers (Cache-Control, CDN-Cache-Control, Cache-Tag)
+                 └─ session middleware (DBI-backed via Mito's connection)
+                      └─ locale middleware (cookie / Accept-Language → *locale*)
+                           └─ CSRF middleware
+                                └─ request transaction (POST, PUT, PATCH, DELETE)
+                                     └─ INNER-APP
 #+end_example
 
 Requests under =/static/= and under mounts with =:sessions nil= skip the
@@ -149,4 +150,5 @@ and deletes the files the request stored.
 
 - [[file:auth.org][Reference: auth]] — session store factory, CSRF token API.
 - [[file:uploads.org][Reference: uploads]] — the size limit, the multipart reader and storage.
+- [[file:caching.org][Reference: caching]] — cache headers and CDN purges.
 - [[../explanation/request-lifecycle.org][Explanation: the request lifecycle]]

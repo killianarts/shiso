@@ -3,6 +3,7 @@
   (:local-nicknames (#:modules #:shiso/modules)
                     (#:errors #:shiso/errors)
                     (#:timing #:shiso/timing)
+                    (#:cache #:shiso/cache)
                     (#:internal #:shiso/internal))
   (:export
    ;; Typed route parameters
@@ -270,12 +271,21 @@ Load shiso/auth." spec))))
             (apply controller arguments)
             result))))
 
-(defun make-endpoint (fn param-keys &key converters regexp label routes (guard :inherit))
+(defun call-cached (spec label controller arguments)
+  "Apply CONTROLLER to ARGUMENTS, and mark its response to get the cache
+policy SPEC names, for SHISO/CACHE:WRAP-CACHE-HEADERS. Only a controller that
+ran is marked: a guard's rejection never is."
+  (cache:mark-response (apply controller arguments) label
+                       (if spec (cache:resolve-cache-policy spec) :none)))
+
+(defun make-endpoint (fn param-keys &key converters regexp label routes
+                                      (guard :inherit) (cache :inherit))
   "The MyWay handler for controller FN: calls it with the route's parameters,
 converted when typed, or with a regex route's captures. LABEL,
 \"module:name\", goes in the request's access-log line. GUARD protects the
 route; :INHERIT, the default, means the guard of the module that owns ROUTES,
-read on each request."
+read on each request. CACHE is the route's cache policy, in the same way:
+:INHERIT means the module's, NIL none."
   (let ((fn (if (functionp fn)
                 (let ((name (nth-value 2 (function-lambda-expression fn))))
                   (if (symbolp name) name fn))
@@ -287,7 +297,15 @@ read on each request."
                   (let ((module (and routes (routes-module routes))))
                     (and module (modules:module-guard module)))
                   guard)
-              fn arguments)))
+              (let ((spec (if (eq cache :inherit)
+                              (let ((module (and routes (routes-module routes))))
+                                (and module (modules:module-cache module)))
+                              cache)))
+                ;; Even with no policy, a controller's own :cache needs the
+                ;; route's label.
+                (lambda (&rest arguments)
+                  (call-cached spec label fn arguments)))
+              arguments)))
       (cond
         (regexp
          (lambda (params)
@@ -344,12 +362,13 @@ name is \"ADMIN:USERS\")."
     (string (intern (string-upcase name) :keyword))))
 
 (defun define-route (method routing-rule &key controller name (regexp nil) (routes *routes*)
-                                              module (guard :inherit))
+                                              module (guard :inherit) (cache :inherit))
   "Register ROUTING-RULE on ROUTES (default `*routes*').
 NAME is stored as a MyWay route name keyword (see `coerce-route-name').
 MODULE, a string, names the route \"module:name\" in the access log.
 GUARD is a guard spec such as (:require :login), or NIL for none. :INHERIT,
-the default, means the guard of the module that owns ROUTES.
+the default, means the guard of the module that owns ROUTES. CACHE is the
+route's cache policy (see `define-module'), and :INHERIT the module's.
 Module routes should use a short name unique within that module's
 mapper (e.g. \"index\"); reverse URLs with `shiso:url' as
 \"module:index\". Global `define-routes' may use a unique dotted name
@@ -365,6 +384,7 @@ on the shared mapper."
                             (make-endpoint controller param-keys
                                            :converters converters :regexp regexp
                                            :routes routes :guard guard
+                                           :cache cache
                                            :label (cond ((and module name)
                                                          (format nil "~A:~(~A~)" module name))
                                                         (name (format nil "~(~A~)" name))))
@@ -431,7 +451,7 @@ Usage:
     (:urls (:GET         \"/\"       'controllers:index  \"index\")
            ((:GET :POST) \"/create\" 'controllers:create \"create\")))
 
-Each URL spec is (METHOD PATH CONTROLLER NAME &key GUARD).
+Each URL spec is (METHOD PATH CONTROLLER NAME &key GUARD CACHE).
 METHOD can be a keyword or a list of keywords.
 Routes are registered with their original paths on the module's own
 mapper under the short NAME (e.g. :INDEX). Reverse with
@@ -446,6 +466,18 @@ replaces it for that route: :GUARD (:require :login) names another guard, and
 reaches the next module. See `shiso/auth/guards' for the recognized specs
 (e.g. (:require :staff)).
 
+A :cache option names the cache policy of each route in the module, and a URL
+spec's own :CACHE replaces it for that route. A policy is a name from
+`define-cache-policy', such as :page; a name with keys that replace its own,
+such as (:page :tags (\"magazine\")); :no-store, :private or :none; or a plist
+such as (:public :max-age 60). :CACHE NIL or :NONE gives a route no policy.
+Without the option, a route sends no cache headers. See `shiso/cache'.
+
+  (define-module magazine
+    (:cache (:page :tags (\"magazine\")))
+    (:urls (:GET \"/\" 'index \"index\")
+           (:GET \"/search\" 'search \"search\" :cache :no-store)))
+
 The module's static/ and locale/ directories are those beside the file that
 defines it. A program that runs where they don't exist looks for the same
 paths, relative to the project's root, under the current directory.
@@ -457,6 +489,7 @@ paths, relative to the project's root, under the current directory.
   (let* ((module-keyword (intern (string-upcase (symbol-name name)) :keyword))
          (urls (cdr (assoc :urls options)))
          (guard (cadr (assoc :guard options)))
+         (cache (cadr (assoc :cache options)))
          (module-routes-var (gensym "MODULE-ROUTES"))
          ;; Detect static directory at compile time
          (source-path (or *compile-file-pathname* *load-pathname*))
@@ -479,7 +512,7 @@ paths, relative to the project's root, under the current directory.
          ,@(loop for url-spec in urls
                  append
                  (destructuring-bind (method path controller route-name
-                                      &key (guard :inherit))
+                                      &key (guard :inherit) (cache :inherit))
                      url-spec
                    (let* ((controller-symbol (to-symbol-form controller))
                           (methods (if (listp method) method (list method))))
@@ -490,7 +523,9 @@ paths, relative to the project's root, under the current directory.
                                       :routes ,module-routes-var
                                       :module ,(string-downcase (symbol-name name))
                                       ,@(unless (eq guard :inherit)
-                                          `(:guard ',guard)))))))
+                                          `(:guard ',guard))
+                                      ,@(unless (eq cache :inherit)
+                                          `(:cache ',cache)))))))
          (modules:register-module ,module-keyword
                           (make-instance 'modules:module
                                          :routes ,module-routes-var
@@ -501,7 +536,8 @@ paths, relative to the project's root, under the current directory.
                                          :locale-root ,locale-root
                                          :static-relative ,static-relative
                                          :locale-relative ,locale-relative
-                                         :guard ',guard)))
+                                         :guard ',guard
+                                         :cache ',cache)))
        ',name)))
 
 (defmacro define-application (name () &body options)

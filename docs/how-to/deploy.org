@@ -68,9 +68,16 @@ Now =./static/= contains everything — ship it alongside the binary.
 A reverse proxy can serve it directly, skipping the Lisp server
 entirely.
 
+Do not delete the old hashed files when you deploy. A page that a CDN
+cached before the deploy may still name them. Copy the new files over
+the old ones, and do not use =rsync --delete= for =static/=.
+
 ** Cache-Control
 
-Hashed names (=stem.<8–12 hex>.ext=) are immutable content
+When Lisp serves =/static/=, it sends the right =Cache-Control= already:
+=public, max-age=31536000, immutable= for a hashed name, and =no-cache=
+for any other. When a reverse proxy serves the files, give it the same
+rules. Hashed names (=stem.<8–12 hex>.ext=) are immutable content
 addresses; unversioned paths should revalidate:
 
 #+begin_src caddy
@@ -196,6 +203,19 @@ it drops the old column and adds a new, empty one. On SQLite, Mito
 rebuilds a changed table: it copies the rows into a new table, then
 drops the old one.
 
+* Purge the CDN
+
+If a CDN such as Cloudflare caches your pages, tell it to forget them
+after each deploy. Run this once the new binary answers requests:
+
+#+begin_src bash
+./myapp purge-cache --everything
+#+end_src
+
+The command needs =:cdn/provider=, =:cdn/zone-id= and =:cdn/api-token=.
+It exits with status 1 if Cloudflare refuses the purge, so a deploy
+script can stop. See [[file:cache-pages-and-purge-cdn.org][how to cache pages and purge the CDN]].
+
 * Health check
 
 Add a route that confirms DB connectivity:
@@ -223,6 +243,7 @@ controllers with it, or filter stdout through a log shipper.
 * See also
 
 - [[file:serve-static-files.org][How to serve static files]]
+- [[file:cache-pages-and-purge-cdn.org][How to cache pages and purge the CDN]]
 - [[file:../../examples/mysite/Makefile][=examples/mysite/Makefile=]] — the
   build script you start from
 - [[file:../reference/server.org][Reference: server]] — =start=, =stop=,

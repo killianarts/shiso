@@ -19,10 +19,11 @@ registry.
 |---------------------+---------------------------------------------------------------------------|
 | =(:urls URL-SPEC*)= | The module's routes (see below)                                           |
 | =(:guard SPEC)=     | Authentication/authorisation guard — see [[file:auth.org][reference: auth]] |
+| =(:cache POLICY)=   | Cache policy of the module's routes — see [[file:caching.org][reference: caching]] |
 
 ** URL specs
 
-Each =URL-SPEC= is =(METHOD PATH CONTROLLER NAME &key GUARD)=:
+Each =URL-SPEC= is =(METHOD PATH CONTROLLER NAME &key GUARD CACHE)=:
 
 #+begin_src lisp
 (:GET            "/"            'controllers:index   "index")
@@ -47,6 +48,9 @@ Each =URL-SPEC= is =(METHOD PATH CONTROLLER NAME &key GUARD)=:
 - *GUARD* — optional. =:guard SPEC= replaces the module's guard for this
   route, and =:guard nil= removes it. See
   [[file:auth.org][reference: auth]].
+- *CACHE* — optional. =:cache POLICY= replaces the module's cache policy
+  for this route, and =:cache nil= removes it. See
+  [[file:caching.org][reference: caching]].
 
 ** Effect
 

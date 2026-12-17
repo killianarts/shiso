@@ -76,7 +76,7 @@ Extracts shiso-specific keys and also captures :col-type for introspection."
       `(meta:make-slot-metadata ,@(nreverse args)))))
 
 (defparameter *shiso-class-option-keys*
-  '(:module)
+  '(:module :purges)
   "Class-level option keys that shiso consumes; everything else passes through to mito:deftable.")
 
 (defun split-class-options (options)
@@ -97,12 +97,14 @@ both Mito keys (:col-type, :initform, etc.) and shiso metadata keys
 
 OPTIONS may include shiso-specific class options:
   (:module <module-name>) -- associate with a shiso module
+  (:purges \"tag\" ...)    -- CDN cache tags to purge when a record is saved
+                            by a changeset or deleted in the admin
 
 All other class options (e.g. :table-name, :unique-keys, :keys, :auto-pk,
 :record-timestamps, :conc-name) are forwarded verbatim to mito:deftable."
   (multiple-value-bind (shiso-options mito-options) (split-class-options options)
-    (declare (ignore shiso-options))
-    (let* ((slots (mapcar #'ft:expand-field-type slots))
+    (let* ((purges (rest (assoc :purges shiso-options)))
+           (slots (mapcar #'ft:expand-field-type slots))
            (mito-slots (mapcar #'strip-shiso-keys slots))
            (meta-forms (mapcar #'extract-metadata slots)))
       `(progn
@@ -111,5 +113,6 @@ All other class options (e.g. :table-name, :unique-keys, :keys, :auto-pk,
            ,@mito-options)
          (reg:register-model ',name
                              (find-class ',name)
-                             (list ,@meta-forms))
+                             (list ,@meta-forms)
+                             :purges ',purges)
          ',name))))

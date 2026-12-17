@@ -17,30 +17,32 @@ Woo (HTTP I/O)
             │
             └─ uploads middleware      (installed by shiso/server:wrap-app)
                  │
-                 └─ session middleware (installed by shiso/server:wrap-app)
+                 └─ cache headers      (installed by shiso/server:wrap-app)
                       │
-                      └─ locale middleware  (cookie / Accept-Language → *locale*)
+                      └─ session middleware (installed by shiso/server:wrap-app)
                            │
-                           └─ CSRF middleware    (installed by shiso/server:wrap-app)
+                           └─ locale middleware  (cookie / Accept-Language → *locale*)
                                 │
-                                └─ request transaction (POST, PUT, PATCH, DELETE)
+                                └─ CSRF middleware    (installed by shiso/server:wrap-app)
                                      │
-                                     └─ your :middleware   (listed in shiso:define-application)
+                                     └─ request transaction (POST, PUT, PATCH, DELETE)
                                           │
-                                          └─ static-files mw    (installed by shiso:define-application)
+                                          └─ your :middleware   (listed in shiso:define-application)
                                                │
-                                               └─ trailing-slash mw (installed by shiso:define-application)
+                                               └─ static-files mw    (installed by shiso:define-application)
                                                     │
-                                                    └─ mount #1: /admin → shiso-admin
-                                                    └─ mount #2:   ""   → shiso-auth
-                                                    └─ mount #3:   ""   → pages
-                                                    └─ final 404/405 fallback
+                                                    └─ trailing-slash mw (installed by shiso:define-application)
+                                                         │
+                                                         └─ mount #1: /admin → shiso-admin
+                                                         └─ mount #2:   ""   → shiso-auth
+                                                         └─ mount #3:   ""   → pages
+                                                         └─ final 404/405 fallback
 #+end_example
 
 The two halves (=wrap-app= vs =define-application=) compose at
 =start= time: =start= passes the application's Lack value through
-=wrap-app=, which installs the timing, error, uploads, session, locale,
-CSRF and transaction middlewares on top.
+=wrap-app=, which installs the timing, error, uploads, cache, session,
+locale, CSRF and transaction middlewares on top.
 
 That layering matters. The uploads middleware runs before the CSRF
 middleware, which reads body parameters, so a multipart body is parsed
@@ -49,9 +51,11 @@ the CSRF middleware needs to find the session in env. Locale sits
 between them so =*locale*= is bound before any controller (or
 validator) runs. The static-file middleware runs before the module
 mounts because static assets are higher-traffic than routes and
-shouldn't pay the cost of walking the module list.
+shouldn't pay the cost of walking the module list. The cache middleware
+sits just outside the session middleware, so it sees the cookie that a
+session adds and can stop a public page from carrying it.
 
-Your =:middleware= runs inside HTTP errors, uploads, session, locale,
+Your =:middleware= runs inside HTTP errors, uploads, cache, session, locale,
 CSRF and the request transaction. It can read the session and =*locale*=, and it
 sees static files too. Signalled HTTP errors unwind past it to the error
 middleware. See [[file:../how-to/add-middleware.org][Add middleware]].

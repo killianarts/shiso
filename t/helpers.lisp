@@ -231,7 +231,8 @@ Each spec in SPECS may be:
   :admin                     — fresh shiso/admin:*admin-registry*
   :sitemaps                  — fresh shiso:*sitemap-registry*
   :error-pages               — fresh shiso/errors:*error-pages*
-  :static                    — fresh manifest/warned/project-static-root specials"
+  :static                    — fresh manifest/warned/project-static-root specials
+  :cache-policies            — fresh table of named cache policies"
   (let ((pre-bindings '())
         (bindings '())
         (setup-forms '()))
@@ -266,6 +267,8 @@ Each spec in SPECS may be:
            (push `(shiso:*sitemap-registry* (make-hash-table :test 'equal)) bindings))
           (:error-pages
            (push `(errors:*error-pages* (make-hash-table :test 'eql)) bindings))
+          (:cache-policies
+           (push `(shiso/cache:*cache-policies* (make-hash-table :test 'eq)) bindings))
           (:static
            (push `(shiso/static::*static-manifest* :absent) bindings)
            (push `(shiso/static::*static-manifest-path* nil) bindings)

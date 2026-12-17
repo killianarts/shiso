@@ -156,10 +156,16 @@ backslash, or a segment that starts with =~=.
 * MIME types and caching
 
 The handler uses Lack's =lack-app-file= internally, which picks
-content types from filename extensions. Cache headers come from
-Lack's defaults. For long-lived hashed assets, set =Cache-Control=
-on the reverse proxy (see [[file:deploy.org][how-to: deploy]]); the Lisp
-dev middleware does not emit =immutable=.
+content types from filename extensions.
+
+It also sends =Cache-Control=. A content-hashed name, such as
+=blog.a3f19c2b4d5e.css=, gets =public, max-age=31536000, immutable=. Any
+other name gets =no-cache=, so the browser checks it with
+=Last-Modified= before it reuses the file. A =304= answer repeats the
+header.
+
+When a reverse proxy serves =/static/= itself, give it the same rules
+(see [[file:deploy.org][how-to: deploy]]).
 
 * Sample structure for a project static dir
 
@@ -184,3 +190,4 @@ project-wide tree.
 
 - [[file:mount-a-module-under-a-prefix.org][How to mount a module under a URL prefix]]
 - [[file:../reference/utils.org][Reference: utils — =static=, =absolute-url=]]
+- [[file:cache-pages-and-purge-cdn.org][How to cache pages and purge the CDN]]

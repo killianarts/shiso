@@ -70,6 +70,13 @@
                 #:collect-static
                 #:cached-static)
 
+  (:import-from #:shiso/cache
+                #:define-cache-policy)
+
+  (:import-from #:shiso/cdn
+                #:purge-cdn
+                #:cdn-error)
+
   (:import-from #:shiso/management
                 #:run-cli
                 #:register-command
@@ -570,6 +577,9 @@
    #:current-path
    #:static
    #:cached-static
+   #:define-cache-policy
+   #:purge-cdn
+   #:cdn-error
    #:absolute-url
    #:collect-static
 

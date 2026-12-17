@@ -16,6 +16,7 @@
    #:model-fields
    #:model-field
    #:model-class
+   #:model-purges
    #:all-models
    ;; Introspection -- field level (convenience wrappers)
    #:field-name
@@ -105,11 +106,12 @@ Shiso does not know the column type."
        place validators (column-length (meta:slot-metadata-col-type field))))
     (val:check-bounds place validators)))
 
-(defun register-model (name class fields)
+(defun register-model (name class fields &key purges)
   "Register a model's metadata.  Called by the define-model expansion.
 Model names must be unique across packages: registering a different symbol
 with the same name signals a continuable error. Validators that contradict
-their field signal VALIDATOR-CONTRADICTION."
+their field signal VALIDATOR-CONTRADICTION. PURGES is the list of CDN cache
+tags to purge when a record changes."
   ;; Before anything is stored, so a rejected model is not half registered.
   (dolist (field fields)
     (check-model-field name field))
@@ -123,7 +125,7 @@ their field signal VALIDATOR-CONTRADICTION."
               name (symbol-name name) existing)))
   (setf (gethash (symbol-name name) *model-name-index*) name)
   (setf (gethash name *model-registry*)
-        (meta:make-model-metadata :class class :fields fields)))
+        (meta:make-model-metadata :class class :fields fields :purges purges)))
 
 (defun resolve-model-name (name)
   "Resolve NAME (symbol or string) to the canonical registered name symbol.
@@ -157,6 +159,11 @@ with that name is registered."
   "Return the CLOS class for MODEL-NAME."
   (let ((metadata (gethash (resolve-model-name model-name) *model-registry*)))
     (when metadata (meta:model-metadata-class metadata))))
+
+(defun model-purges (model-name)
+  "The CDN cache tags that MODEL-NAME's :PURGES option lists, or NIL."
+  (let ((metadata (gethash (resolve-model-name model-name) *model-registry*)))
+    (when metadata (meta:model-metadata-purges metadata))))
 
 (defun all-models ()
   "Return a list of all registered model name symbols."

@@ -10,6 +10,7 @@
    #:effective-module-static-root
    #:effective-module-locale-root
    #:module-guard
+   #:module-cache
    #:*module-registry*
    #:register-module
    #:get-module
@@ -28,7 +29,9 @@
    ;; runs where the ones above don't exist.
    (static-relative :initarg :static-relative :reader module-static-relative :initform nil)
    (locale-relative :initarg :locale-relative :reader module-locale-relative :initform nil)
-   (guard :initarg :guard :accessor module-guard :initform nil)))
+   (guard :initarg :guard :accessor module-guard :initform nil)
+   ;; A cache policy spec, as for define-module's :cache option, or NIL.
+   (cache :initarg :cache :accessor module-cache :initform nil)))
 
 (defun effective-module-static-root (module)
   "MODULE's static/ directory on this machine, or NIL."

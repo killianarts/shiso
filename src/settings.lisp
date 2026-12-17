@@ -175,3 +175,33 @@ without reading the body. A multipart body that grows past it while it is
 read gets 413 as well."
   :minimum 1
   :default 10485760)
+
+;;; The CDN
+
+(settei:define-setting :cdn/provider settei:choice-setting
+  "The CDN to purge when content changes. NONE logs what would be purged and
+touches no network. CLOUDFLARE purges the zone :cdn/zone-id, with the token
+:cdn/api-token."
+  :options '(:none :cloudflare)
+  :validator (lambda (provider configuration)
+               (when (eq provider :cloudflare)
+                 (let ((missing (loop for name in '(:cdn/zone-id :cdn/api-token)
+                                      for value = (settei:setting name configuration)
+                                      unless (and (stringp value)
+                                                  (string/= (string-trim '(#\Space #\Tab #\Newline #\Return) value)
+                                                            ""))
+                                        collect name)))
+                   (when missing
+                     (format nil "needs ~{~(~s~)~^ and ~}, which ~:[is~;are~] not set"
+                             missing (rest missing))))))
+  :default :none)
+
+(settei:define-setting :cdn/zone-id settei:string-setting
+  "The Cloudflare zone to purge: its Zone ID, from the zone's overview page.
+Needed when :cdn/provider is CLOUDFLARE.")
+
+(settei:define-setting :cdn/api-token settei:string-setting
+  "A Cloudflare API token that may purge the cache of :cdn/zone-id. Create one
+with the Cache Purge permission and no others. Needed when :cdn/provider is
+CLOUDFLARE."
+  :secret t)

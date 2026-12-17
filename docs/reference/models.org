@@ -38,6 +38,9 @@ auto-derives readers and writers using a =<MODEL-NAME>-= conc-name
 
 - =(:module MODULE-NAME)= — declared but currently inert. Reserved
   for a future "associate this model with a routing module" feature.
+- =(:purges TAG...)= — CDN cache tags, as strings. Shiso purges them
+  after =save-changeset= saves a record and after the admin deletes
+  one. See [[file:caching.org][reference: caching]].
 - Everything else is forwarded verbatim to =mito:deftable=. That
   includes =(:table-name STRING)=, =(:unique-keys SLOT…)=,
   =(:keys …)=, =(:primary-key SLOT)=, =(:auto-pk BOOL)=,

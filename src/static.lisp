@@ -264,6 +264,25 @@ Tries the exact path, then a content-hash-stripped form."
         (when stripped
           (locate-in-roots stripped project-root module-roots)))))
 
+(defun static-cache-control (relative-path)
+  "The Cache-Control for the static file RELATIVE-PATH: a content-hashed name
+never changes its content, so it may be kept for a year. Any other name must
+be checked each time; a 304 answers when the file is unchanged."
+  (if (strip-content-hash relative-path)
+      "public, max-age=31536000, immutable"
+      "no-cache"))
+
+(defun add-static-cache-control (response relative-path)
+  "RESPONSE, a file's, with the Cache-Control for RELATIVE-PATH. A 304 gets it
+too, as it must repeat the headers of a 200."
+  (if (and (consp response)
+           (member (first response) '(200 304)))
+      (destructuring-bind (status headers &rest rest) response
+        (list* status
+               (list* :cache-control (static-cache-control relative-path) headers)
+               rest))
+      response))
+
 (defun make-static-middleware (app &key (path "/static/") project-root module-roots)
   "Lack middleware that searches multiple roots for static files.
 PROJECT-ROOT is the project-wide static/ directory. When it is NIL or doesn't
@@ -293,7 +312,8 @@ Request flow for /static/books/cover.png:
                   (let ((file-app (make-instance 'lack-app-file
                                                  :file file
                                                  :root (uiop:pathname-directory-pathname file))))
-                    (serve-path file-app env file "utf-8"))
+                    (add-static-cache-control (serve-path file-app env file "utf-8")
+                                              relative))
                   (funcall app env)))
             (funcall app env))))))
 

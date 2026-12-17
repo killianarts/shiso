@@ -74,9 +74,43 @@ language, and send email from it.
 - *Middleware.* Add response headers or password protection to your
   whole site with =:middleware= in =shiso:define-application=, without
   changing your controllers.
+- *Caching.* Serve public pages from a CDN and keep them fresh. Declare
+  how long a page may be cached with =shiso:define-cache-policy=, and
+  Shiso purges Cloudflare when your content changes.
 
 ** Added
 
+- Cache policies, in =shiso/cache=:
+  - =define-cache-policy= names a policy, such as
+    =(:public :max-age 60 :cdn-max-age 2592000)=. No policy is in force
+    until a module or route names one.
+  - =define-module= accepts =(:cache POLICY)=, and a URL spec accepts
+    =:cache POLICY= to replace it for one route. =http-response=
+    accepts =:cache= for one response.
+  - A policy sets =Cache-Control=, =CDN-Cache-Control= (which Cloudflare
+    reads) and =Cache-Tag=. A policy that lets a cache keep a page applies
+    only to a =200= response to =GET= or =HEAD= that has no
+    =Cache-Control= of its own. =:no-store= and =:private= apply to any
+    response, such as a =404=.
+  - A cacheable response that sets a cookie is sent =private,
+    no-store=, and debug mode logs a warning that names the route.
+  - See the how-to "Cache pages and purge the CDN".
+- CDN purging, in =shiso/cdn=:
+  - =purge-cdn= purges everything, or pages by tag, URL or prefix. The
+    =:cdn/provider= setting chooses =none=, which only logs, or
+    =cloudflare=. Set =:cdn/zone-id= and =:cdn/api-token= for
+    Cloudflare.
+  - A running site queues purges for a thread that gathers the purges
+    of two seconds into one call, splits long lists, and retries when
+    Cloudflare answers 429. =stop= flushes it.
+  - A purge asked for in a POST, PUT, PATCH or DELETE request waits for
+    the transaction. A rollback drops it.
+  - =./myapp purge-cache --everything=, =--tag= and =--url= purge from
+    the command line, and exit with status 1 if the CDN refuses.
+  - =define-model= accepts =(:purges "tag" ...)=. =save-changeset= and
+    the admin's delete purge those tags.
+  - =cdn-error= is the condition for a refused purge.
+  - See the reference "Caching".
 - Live reload, in =shiso/live-reload=. In debug mode, =/__shiso/live-reload=
   streams server-sent events to open tabs.
   - =notify-reload= tells every open tab to reload. =close-all-clients=
@@ -531,6 +565,12 @@ language, and send email from it.
 
 ** Changed
 
+- The static-file middleware sends =Cache-Control=. A content-hashed
+  name gets =public, max-age=31536000, immutable=, and any other name
+  gets =no-cache=. A reverse proxy that serves =/static/= itself is not
+  affected.
+- =wrap-app= installs the cache middleware between the uploads layer and
+  the session layer.
 - =:server/backend= defaults to =:hunchentoot= in development and to
   =:woo= otherwise. Hunchentoot serves each live-reload stream on a
   thread of its own.

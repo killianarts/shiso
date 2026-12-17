@@ -7,6 +7,7 @@
                     (#:req #:lack/request)
                     (#:requests #:shiso/requests)
                     (#:uploads #:shiso/uploads)
+                    (#:cdn #:shiso/cdn)
                     (#:utils #:shiso/utils)
                     (#:models #:shiso/models)
                     (#:cs #:shiso/changesets)
@@ -270,10 +271,15 @@ ID is an integer (the route's <int:id>); a missing row is a 404."
 
 (defun model-instance-delete (model-name-str id)
   "Handle POST to delete a model instance, and the files it holds. A missing
-row is a 404. The files go once the row is gone, so a failed delete keeps them."
+row is a 404. The files go once the row is gone, so a failed delete keeps them.
+A model that declares :PURGES purges those CDN cache tags."
   (with-admin-model (model-name-str :id id) (:model-name model-name :instance instance)
     (let ((keys (stored-file-keys model-name instance)))
       (mito:delete-dao instance)
+      ;; The model's pages changed; this waits for the request's commit.
+      (let ((tags (models:model-purges model-name)))
+        (when tags
+          (cdn:purge-cdn :tags tags)))
       ;; The record is gone, so a file that will not delete is only left over.
       (dolist (key keys)
         (ignore-errors (uploads:delete-upload key)))

@@ -1,0 +1,247 @@
+#+TITLE: How to cache pages and purge the CDN
+#+OPTIONS: toc:2 num:nil
+
+Your site can tell browsers and a CDN how long to keep each page. It
+can also tell the CDN to forget a page when the page changes. This
+guide uses Cloudflare, the CDN that Shiso supports today.
+
+Signatures: [[file:../reference/caching.org][reference: caching]].
+
+* Name a policy
+
+A cache policy says how long a response may be kept, and by whom.
+Define one with =shiso:define-cache-policy=:
+
+#+begin_src lisp
+(shiso:define-cache-policy :page
+  (:public :max-age 60 :cdn-max-age 2592000))
+#+end_src
+
+This policy lets a browser keep a page for 60 seconds. It lets the CDN
+keep the page for 30 days. You purge the page sooner when it changes.
+
+No policy is active until a module or route names one. A site that
+defines none sends no cache headers.
+
+* Apply it to a module
+
+Add a =:cache= option to =shiso:define-module=:
+
+#+begin_src lisp
+(shiso:define-module magazine
+  (:cache (:page :tags ("magazine")))
+  (:urls (:GET "/"       'index  "index")
+         (:GET "/search" 'search "search" :cache :no-store)))
+#+end_src
+
+Each route in the module uses the policy. A route's own =:cache=
+replaces the module's policy for that route. Here, =/search= is never
+stored.
+
+The form =(:page :tags ("magazine"))= uses the =:page= policy with
+your keys on top. Keys replace the policy's own. They do not add to
+them.
+
+The accepted forms are:
+
+- =:page=, the name of a policy you defined
+- =(:page :tags ("a"))=, a policy with keys of your own
+- =:no-store=, =:private= or =:none=, which need no definition
+- =(:public :max-age 60)=, a policy written in place
+
+* Choose a policy for one response
+
+A controller can override the route. Pass =:cache= to
+=shiso:http-response=:
+
+#+begin_src lisp
+(shiso:http-response html :code 404 :cache :no-store)
+#+end_src
+
+A controller that sets =Cache-Control= itself keeps its header. Shiso
+does not add another.
+
+* Know what Shiso sends
+
+Shiso writes the headers of a cacheable policy only on a =200=
+response to a =GET= or =HEAD= request. A =404=, a redirect and a =POST=
+response get none.
+
+A policy that keeps a response out of caches, such as =:no-store=,
+applies to every response. This marks an error page as uncacheable:
+
+#+begin_src lisp
+(shiso:http-response html :code 404 :cache :no-store)
+#+end_src
+
+A policy such as =(:public :max-age 60 :cdn-max-age 3600 :tags ("a"))=
+sends three headers:
+
+#+begin_example
+Cache-Control: public, max-age=60
+CDN-Cache-Control: max-age=3600
+Cache-Tag: a
+#+end_example
+
+Cloudflare reads =CDN-Cache-Control= and =Cache-Tag=. Browsers use
+=Cache-Control=. If the policy also has =:stale-while-revalidate=,
+Shiso repeats it in =CDN-Cache-Control=, because Cloudflare ignores
+=Cache-Control= when that header is present.
+
+Shiso also sends =Cache-Control= for static files. A content-hashed
+name gets =public, max-age=31536000, immutable=. Any other name gets
+=no-cache=, so the browser checks it with =ETag= or =Last-Modified=.
+
+* Keep cookies off public pages
+
+A shared cache must not store a response that sets a cookie. It would
+give one visitor's cookie to everyone.
+
+If a =:public= response also sets a cookie, Shiso sends
+=Cache-Control: private, no-store= instead. In debug mode, it logs a
+warning that names the route.
+
+A session cookie is the usual cause. Shiso sends a session cookie only
+when something is stored in the session. A page that renders a CSRF
+token, such as one that calls =shiso:csrf-token-value=, stores one.
+
+To fix this, mount the public module without sessions:
+
+#+begin_src lisp
+(shiso:define-application mysite ()
+  (:modules ("/works" works :sessions nil)
+            ("" admin)))
+#+end_src
+
+A module mounted with =:sessions nil= cannot show forms with CSRF
+tokens. Keep those pages in another module.
+
+* Check the cases that break caching
+
+** Pages in more than one language
+
+Shiso picks a page's language from a cookie or from =Accept-Language=.
+Cloudflare ignores =Vary= on HTML. A cached page in one language then
+reaches visitors of another.
+
+Cache public HTML only on a site with one language. Otherwise, put the
+language in the URL, as in =/ja/works=.
+
+** HTMX requests
+
+Some routes answer an HTMX request with a fragment and a normal
+request with a page. A cache keeps one answer for the URL.
+
+Do not cache a route that answers differently to =HX-Request=. Give it
+=:cache :no-store=.
+
+* Configure the CDN
+
+Set three settings to let Shiso purge Cloudflare:
+
+#+begin_example
+SHISO_CDN_PROVIDER=cloudflare
+SHISO_CDN_ZONE_ID=your-zone-id
+SHISO_CDN_API_TOKEN=your-token
+#+end_example
+
+Find the zone ID on the zone's overview page in Cloudflare. Create the
+token with the Cache Purge permission and no others. The token is a
+secret. Keep it out of committed files.
+
+Shiso refuses to start with =cloudflare= and no zone or token.
+
+With the default provider, =none=, a purge writes a line to the log
+and sends nothing. This is the right choice for development.
+
+* Purge when content changes
+
+** Purge by hand
+
+Call =shiso:purge-cdn= with tags, URLs or prefixes:
+
+#+begin_src lisp
+(shiso:purge-cdn :tags '("magazine"))
+(shiso:purge-cdn :urls '("/works/42"))
+(shiso:purge-cdn :prefixes '("/works"))
+(shiso:purge-cdn :everything t)
+#+end_src
+
+A path such as ="/works/42"= becomes a full URL with
+=:shiso/site-origin=.
+
+A running site does not wait for Cloudflare. Shiso queues the purge,
+and a thread sends it. The thread gathers the purges of two seconds
+into one request. It retries when Cloudflare answers =429=, and it
+logs a failure.
+
+Pass =:wait t= to send the purge at once and signal =cdn-error= if
+Cloudflare refuses it.
+
+** Purge when a model changes
+
+List the tags a model affects with =:purges=:
+
+#+begin_src lisp
+(shiso:define-model work
+  ((title :field-type :char :max-length 80))
+  (:purges "works" "home"))
+#+end_src
+
+Shiso purges those tags after =shiso:save-changeset= saves a =work=.
+It does the same when someone deletes a =work= in the admin.
+
+=:purges= covers the code paths that go through Shiso. If your code
+calls =mito:save-dao= or =mito:delete-dao= directly, call
+=shiso:purge-cdn= yourself.
+
+** Know when a purge happens
+
+A purge asked for inside a =POST=, =PUT=, =PATCH= or =DELETE= request
+waits for the request's transaction. If the transaction commits,
+Shiso sends the purge. If it rolls back, Shiso drops the purge.
+
+This order matters. A purge before the commit lets the CDN fetch and
+keep the old page again.
+
+** Purge when you deploy
+
+Run the command after the new binary answers requests:
+
+#+begin_src bash
+./myapp purge-cache --everything
+#+end_src
+
+You can purge less. Repeat =--tag= and =--url= for more than one:
+
+#+begin_src bash
+./myapp purge-cache --tag magazine --tag home --url /works
+#+end_src
+
+The command waits for Cloudflare. It exits with status 1 if
+Cloudflare refuses the purge or if you name nothing to purge.
+
+* Keep old hashed files on the server
+
+A page that the CDN cached before your deploy may name an old hashed
+file, such as =/static/app.a3f19c2b4d5e.css=. Do not delete old hashed
+files when you deploy. Shiso's =collect-static --hash= adds new files
+and keeps the old ones.
+
+* Check that it works
+
+Request a public page twice and read the headers:
+
+#+begin_src bash
+curl -sD - -o /dev/null https://example.com/works
+curl -sD - -o /dev/null https://example.com/works
+#+end_src
+
+The second answer shows =cf-cache-status: HIT=. It must not show
+=Set-Cookie=. After a purge, the next request shows =MISS=.
+
+* See also
+
+- [[file:../reference/caching.org][Reference: caching]]
+- [[file:serve-static-files.org][How to serve static files]]
+- [[file:deploy.org][How to deploy a Shiso app]]

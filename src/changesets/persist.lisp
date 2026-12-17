@@ -3,7 +3,8 @@
   (:local-nicknames (#:fields #:shiso/changesets/fields)
                     (#:changeset #:shiso/changesets/changeset)
                     (#:models #:shiso/models)
-                    (#:uploads #:shiso/uploads))
+                    (#:uploads #:shiso/uploads)
+                    (#:cdn #:shiso/cdn))
   (:export
    #:save-changeset))
 
@@ -71,7 +72,10 @@ it replaces. The caller deletes the replaced file once the record is saved."
 Writes only the changeset's model fields, so a request cannot set any other
 column. SERVER-VALUES is a plist of further model fields that your code
 computes, such as :PASSWORD-HASH. Never build it from submitted data.
-Signal an error when the changeset is not valid or has no model."
+Signal an error when the changeset is not valid or has no model.
+
+When the model declares :PURGES, save the CDN cache tags it lists. In a
+request that writes, the purge waits until the request's changes are saved."
   (unless (changeset:changeset-validp changeset)
     (error "Cannot save ~S: validate it with VALIDATE-CHANGESET, and save ~
 only when it is valid." changeset))
@@ -107,7 +111,11 @@ only when it is valid." changeset))
                                   (error "The model ~A has no field ~A." model key))
                    do (setf (slot-value record (models:field-name meta)) value))
              (mito:save-dao record)
-             (setf saved t))
+             (setf saved t)
+             ;; The model's pages changed; in a request, this waits for the commit.
+             (let ((tags (models:model-purges model)))
+               (when tags
+                 (cdn:purge-cdn :tags tags))))
         (if saved
             ;; The replaced files go once the record no longer names them.
             (mapc #'discard-old-file old-keys)

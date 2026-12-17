@@ -5,6 +5,7 @@
                     (#:settei   #:almighty-settei)
                     (#:database #:shiso/database)
                     (#:static   #:shiso/static)
+                    (#:cdn      #:shiso/cdn)
                     (#:internal #:shiso/internal)
                     (#:mail-queue #:shiso/mail-queue))
   (:export
@@ -217,6 +218,22 @@ conditions are left to the caller.
          (and target
               (list :target (merge-pathnames (uiop:ensure-directory-pathname target)
                                              (uiop:getcwd))))))
+
+;; :needs-db nil: it only talks to the CDN. The provider's errors, a refused
+;; purge as well as a missing setting, end in status 1.
+(define-command "purge-cache"
+    (:description "Tell the CDN to forget cached pages: everything, or the pages with a tag or at a URL."
+     :options ((everything :flag "purge everything the CDN holds")
+               (tag :list "purge the pages with this Cache-Tag; repeat for more" :key :tags)
+               (url :list "purge this URL or path, such as /works; repeat for more" :key :urls))
+     :needs-db nil)
+  (unless (or everything tag url)
+    (error "Say what to purge: --everything, --tag or --url."))
+  (cdn:purge-cdn :everything everything :tags tag :urls url :wait t)
+  (unless (eq (settei:setting :cdn/provider) :none)
+    (format t "~&Purged ~:[~{~a~^, ~}~;everything~*~].~%"
+            everything
+            (append (mapcar (lambda (tag) (format nil "tag ~a" tag)) tag) url))))
 
 (defun print-mail-queue ()
   "Print how many messages the email queue holds in each state, and the ones

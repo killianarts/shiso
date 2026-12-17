@@ -19,7 +19,8 @@
    #:model-metadata
    #:make-model-metadata
    #:model-metadata-class
-   #:model-metadata-fields))
+   #:model-metadata-fields
+   #:model-metadata-purges))
 
 (in-package #:shiso/models/metadata)
 
@@ -40,4 +41,5 @@
 (defstruct model-metadata
   "Metadata for a model: its CLOS class and ordered field definitions."
   class         ; the CLOS class object
-  fields)       ; list of slot-metadata, in declaration order
+  fields        ; list of slot-metadata, in declaration order
+  purges)       ; list of CDN cache tags to purge when a record is saved or deleted

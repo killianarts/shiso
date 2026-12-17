@@ -54,6 +54,7 @@ your application's code and database. Call =shiso:run-cli= from your
 | =migrate [--dry-run] [MODEL]...=         | Change the tables to match the models    |
 | =collect-static [--hash] [--target DIR]= | Copy static files into one directory     |
 | =email-queue [--retry-failed] [--send]=  | Show the email queue                     |
+| =purge-cache [--everything] [--tag T]... [--url U]...= | Purge the CDN's cache         |
 
 ** =define-command=  /macro/
 

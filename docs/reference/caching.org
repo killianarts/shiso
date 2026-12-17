@@ -1,0 +1,241 @@
+#+TITLE: Reference: caching
+#+OPTIONS: toc:2 num:nil
+
+Packages: =shiso/cache= and =shiso/cdn=, re-exported from =shiso=. Cache
+policies set the cache headers of a response. The CDN functions purge
+pages from a CDN.
+
+Recipe: [[file:../how-to/cache-pages-and-purge-cdn.org][how to cache pages and purge the CDN]].
+
+* =define-cache-policy=  /macro/
+
+#+begin_src lisp
+(shiso:define-cache-policy NAME SPEC) => NAME
+#+end_src
+
+Name a cache policy. =NAME= is a keyword. =SPEC= is not evaluated. It
+is a preset or a plist.
+
+#+begin_src lisp
+(shiso:define-cache-policy :page
+  (:public :max-age 60 :cdn-max-age 2592000))
+#+end_src
+
+** Presets
+
+| Preset      | Cache-Control        |
+|-------------+----------------------|
+| =:no-store= | =no-store=           |
+| =:private=  | =private, max-age=0= |
+| =:none=     | no headers           |
+
+** Keys
+
+| Key                       | Header                                  |
+|---------------------------+-----------------------------------------|
+| =:public=                 | =Cache-Control: public=                 |
+| =:private=                | =Cache-Control: private=                |
+| =:max-age= SECONDS        | =Cache-Control: max-age=SECONDS=        |
+| =:s-maxage= SECONDS       | =Cache-Control: s-maxage=SECONDS=       |
+| =:stale-while-revalidate= | =Cache-Control: stale-while-revalidate= |
+| =:cdn-max-age= SECONDS    | =CDN-Cache-Control: max-age=SECONDS=    |
+| =:tags= LIST              | =Cache-Tag: TAG,TAG=                    |
+
+=:public= and =:private= may stand alone, as in =(:public :max-age 60)=.
+With both, =:public= wins. A number is a non-negative integer. A tag is
+a non-empty string without a comma or white space. An unknown key, a bad
+number or a bad tag signals an error.
+
+Cloudflare reads =CDN-Cache-Control= as the whole policy for its own
+cache and ignores =Cache-Control= there. So when a policy has both
+=:cdn-max-age= and =:stale-while-revalidate=, the =CDN-Cache-Control=
+header repeats the window: =max-age=3600, stale-while-revalidate=30=.
+
+No policy is in force until a module or route names one.
+
+* Choosing a policy
+
+A =:cache= option on a module, on a URL spec, or in =http-response=
+takes any of these forms:
+
+| Form                  | Meaning                                         |
+|-----------------------+-------------------------------------------------|
+| =:inherit=            | On a URL spec only. The module's policy         |
+| =nil=, =:none=        | No headers                                      |
+| =:no-store=, =:private= | A preset                                      |
+| =:NAME=               | A policy from =define-cache-policy=             |
+| =(:NAME . PLIST)=     | That policy, with the plist's keys replacing it |
+| =(:public ...)=       | A plist of keys, used as written                |
+
+A list that starts with a key is a plist. Any other list starts with a
+policy name. An undefined name signals an error, which becomes a 500
+response.
+
+* =:cache= on =define-module=
+
+#+begin_src lisp
+(shiso:define-module magazine
+  (:cache (:page :tags ("magazine")))
+  (:urls (:GET "/search" 'search "search" :cache :no-store)))
+#+end_src
+
+The module's =:cache= applies to every route. A URL spec's =:cache=
+replaces it for that route. The default for a URL spec is =:inherit=.
+The policy is read on each request, so a redefined policy takes effect
+at once.
+
+A response from a route whose guard rejects the request gets no
+policy.
+
+* =:cache= on =http-response=
+
+#+begin_src lisp
+(shiso:http-response BODY &key code headers cache)
+#+end_src
+
+=:cache= is a policy for this response alone. It replaces the route's
+and the module's. =:cache :none= removes them.
+
+* When headers are sent
+
+=shiso/cache:wrap-cache-headers= sits just outside the session
+middleware in =shiso/server:wrap-app=. It writes the headers of a
+policy only when the response has no =Cache-Control= header of its own.
+Then the kind of policy decides:
+
+- A policy that keeps a response out of caches applies to any status
+  and any method. These are =:no-store=, =:private=, and a plist that is
+  private and sets no =:s-maxage= or =:cdn-max-age=. A =404= with
+  =:cache :no-store= gets =Cache-Control: no-store=.
+- A policy that lets a cache keep a response applies only to a =200=
+  response to a =GET= or =HEAD= request. A =404=, a redirect and a =POST=
+  response get none of its headers.
+
+An internal header, =X-Shiso-Cache=, carries the policy from the route to
+the middleware. The middleware always removes it.
+
+If the policy lets a shared cache keep the response and the response has
+a =Set-Cookie= header, the middleware sends =Cache-Control: private,
+no-store= and no other cache header. A policy lets a shared cache keep a
+response when it is =:public=, or has =:s-maxage=, =:cdn-max-age= or a
+=:max-age= without =:private=. In debug mode, the middleware logs a
+warning that names the route.
+
+* Static files
+
+The static middleware sends =Cache-Control= with every file:
+
+| File name                      | Cache-Control                         |
+|--------------------------------+---------------------------------------|
+| =stem.<8-12 hex>.ext=          | =public, max-age=31536000, immutable= |
+| Any other name                 | =no-cache=                            |
+
+A =304= answer repeats the header.
+
+* =cache-headers=  /function/
+
+#+begin_src lisp
+(shiso/cache:cache-headers POLICY) => plist
+#+end_src
+
+The headers that =POLICY= asks for, as a plist of keywords. =POLICY= is any
+form from "Choosing a policy".
+
+#+begin_src lisp
+(shiso/cache:cache-headers '(:public :max-age 60 :tags ("a" "b")))
+;; => (:CACHE-CONTROL "public, max-age=60" :CACHE-TAG "a,b")
+#+end_src
+
+* =purge-cdn=  /function/
+
+#+begin_src lisp
+(shiso:purge-cdn &key everything tags urls prefixes wait) => boolean
+#+end_src
+
+Tell the CDN to forget pages.
+
+| Argument      | Meaning                                                          |
+|---------------+------------------------------------------------------------------|
+| =:everything= | Purge everything the CDN holds                                   |
+| =:tags=       | Strings: purge the pages whose =Cache-Tag= has one of them       |
+| =:urls=       | Purge these URLs. A path starts with =/= and gets the site origin |
+| =:prefixes=   | Purge the pages under these URLs. A path gets the site origin    |
+| =:wait=       | Send now, and signal =cdn-error= on failure                      |
+
+Returns true when it sent or queued a purge, and =nil= when you named
+nothing.
+
+- With =:cdn/provider= =none=, it logs what it would purge. It never
+  touches the network.
+- With =:wait=, it sends at once.
+- Otherwise a thread sends it. The thread gathers the purges of two
+  seconds into one, removes duplicates, retries on =429= and logs a
+  failure. The thread starts on the first purge. =shiso:stop= flushes
+  and stops it.
+- In a request that writes to the database, the purge waits for the
+  commit and is dropped on a rollback.
+
+Cloudflare takes one kind of value in each call. Shiso sends a call for
+each of tags, URLs and prefixes. =:everything= is one call that covers
+the rest. A call holds at most 100 tags, or 30 URLs or prefixes. Shiso
+splits longer lists. After a =429= answer it waits 5, 15, 30 and 60
+seconds, then gives up.
+
+A relative URL needs =:shiso/site-origin=.
+
+* =cdn-error=  /condition/
+
+An =error= signalled when the CDN refuses a purge or can't be reached.
+=cdn-error-status= reads the HTTP status, or =nil=. =cdn-error-body= reads
+the answer. The message never holds the API token.
+
+* =:purges= on =define-model=
+
+#+begin_src lisp
+(shiso:define-model work
+  ((title :field-type :char :max-length 80))
+  (:purges "works" "home"))
+#+end_src
+
+A list of tags, kept in the model's metadata. Shiso calls =purge-cdn=
+with them after =save-changeset= saves a record, and after the admin
+deletes one. Read them with =shiso/models:model-purges=.
+
+* Settings
+
+| Setting            | Meaning                                                      |
+|--------------------+--------------------------------------------------------------|
+| =:cdn/provider=    | =none= (default) or =cloudflare=                             |
+| =:cdn/zone-id=     | The Cloudflare zone ID. Required with =cloudflare=           |
+| =:cdn/api-token=   | A token with Cache Purge permission. Secret. Required with =cloudflare= |
+
+The environment variables are =SHISO_CDN_PROVIDER=, =SHISO_CDN_ZONE_ID=
+and =SHISO_CDN_API_TOKEN=. An empty or blank zone ID or token counts as
+not set, so =cloudflare= refuses to load with one.
+
+=purge-cdn= reads =:cdn/provider=, the zone, the token and
+=:shiso/site-origin= when you call it, and sends them with the purge.
+The background thread uses those values, not the program's settings at
+the time it sends.
+
+The built-in transport runs =curl=. It passes the token to curl on
+standard input, so it never appears in the process list. Install
+=curl= on the server.
+
+* =purge-cache=  /command/
+
+#+begin_src bash
+./myapp purge-cache [--everything] [--tag TAG]... [--url URL]...
+#+end_src
+
+Purge the CDN and wait for the answer. It needs no database. It exits
+with status 1 when the CDN refuses the purge, or when you name nothing
+to purge. With =:cdn/provider= =none=, it logs what it would purge and
+exits with status 0.
+
+* Related
+
+- [[file:server.org][Reference: server]]
+- [[file:routing.org][Reference: routing]]
+- [[file:models.org][Reference: models]]
+- [[file:cli.org][Reference: cli]]

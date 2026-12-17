@@ -20,12 +20,14 @@ controller call by the dispatcher. Outside a request it's =NIL=.
 * =http-response=  /function/
 
 #+begin_src lisp
-(shiso:http-response BODY &key (code 200) (headers nil)) => clack-response
+(shiso:http-response BODY &key (code 200) (headers nil) (cache nil)) => clack-response
 #+end_src
 
 Build a Clack-shaped response: =(STATUS HEADERS (BODY))=. =BODY= is
 a string. =HEADERS= is a plist appended to the default
-=:content-type "text/html; charset=utf-8"=.
+=:content-type "text/html; charset=utf-8"=. =CACHE= is a cache policy
+for this response alone; it replaces the route's and the module's. See
+[[file:caching.org][reference: caching]].
 
 #+begin_src lisp
 (shiso:http-response "Hello")

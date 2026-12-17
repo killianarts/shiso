@@ -29,6 +29,7 @@
                 #:model-fields
                 #:model-field
                 #:model-class
+                #:model-purges
                 #:all-models
                 #:field-name
                 #:field-col-type
@@ -86,6 +87,7 @@
    #:model-fields
    #:model-field
    #:model-class
+   #:model-purges
    #:all-models
    ;; Field readers
    #:field-name

@@ -157,7 +157,7 @@ A mount option turns sessions off for a module:
 =/static/= never gets a session. Controllers under such a mount see no
 session, so =csrf-token-value= returns =nil= there.
 
-** S3. Say how long a response may be cached
+** S3. Say how long a response may be cached (done 2026-12-17)
 
 Add a route option and a response keyword:
 
@@ -189,7 +189,7 @@ A middleware adds a weak =ETag= to successful =GET= responses with a string
 body. It answers =304 Not Modified= when =If-None-Match= matches. The server
 still renders the page, but a repeat visitor downloads nothing.
 
-** S5. Static files with the right headers
+** S5. Static files with the right headers (done 2026-12-17)
 
 When Lisp serves =/static/=, it sends no =Cache-Control=. Browsers and
 Cloudflare then guess a lifetime. Shiso's static middleware sends:
@@ -216,6 +216,20 @@ Phase 1's Shiso items are done (2026-10-18): M1, M2, M4, S1 and S2. See
 =docs/how-to/measure-request-time.org= and =src/timing.lisp=. Transaction
 statements (=BEGIN=, =COMMIT=) count as queries, but cl-dbi reports no
 time for them.
+
+S3 and S5 are done (2026-12-17), together with Cloudflare purging, which
+this plan didn't list. See =docs/how-to/cache-pages-and-purge-cdn.org=,
+=src/cache.lisp= and =src/cdn.lisp=. S3 differs from the sketch above:
+
+- =:cache= takes a named policy from =define-cache-policy=, and a module may
+  carry one for all its routes. No policy is the default, so a site
+  chooses its own lifetimes.
+- =:cdn-max-age= sets =CDN-Cache-Control=, which Cloudflare reads.
+  =:tags= sets =Cache-Tag=.
+- A public response that sets a cookie is sent =private, no-store=, and
+  debug mode logs a warning. The sketch only warned.
+- =:purges= on a model, =shiso:purge-cdn= and =./myapp purge-cache= clear
+  Cloudflare when content changes or a deploy ends.
 
 * Order of work
 

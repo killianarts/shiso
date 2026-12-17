@@ -80,6 +80,11 @@
                  ;; Before routing: DEFINE-APPLICATION's expansion names
                  ;; shiso/errors symbols.
                  (:file "errors")
+                 ;; Cache policies and CDN purging: after errors (debug mode,
+                 ;; the log); before routing, whose routes name a policy, and
+                 ;; before the changesets and admin that purge.
+                 (:file "cache")
+                 (:file "cdn")
                  ;; Email: after errors, whose log it writes to; before auth,
                  ;; so password resets can send it.
                  (:file "mail")
@@ -193,6 +198,8 @@
                  (:file "admin")
                  (:file "auth")
                  (:file "static")
+                 (:file "cache")
+                 (:file "cdn")
                  (:file "settings")
                  (:file "database")
                  (:file "errors")
@@ -213,6 +220,8 @@
                                    :shiso/t/admin
                                    :shiso/t/auth
                                    :shiso/t/static
+                                   :shiso/t/cache
+                                   :shiso/t/cdn
                                    :shiso/t/settings
                                    :shiso/t/database
                                    :shiso/t/errors

@@ -1,6 +1,7 @@
 (defpackage #:shiso/utils
   (:use #:cl)
   (:local-nicknames (#:routing #:shiso/routing)
+                    (#:cache #:shiso/cache)
                     (#:modules #:shiso/modules)
                     (#:requests #:shiso/requests)
                     (#:req #:lack/request)
@@ -32,9 +33,17 @@
 
 (in-package #:shiso/utils)
 
-(defun http-response (body &key (code 200) (headers nil))
-  (let ((headers (append `(:content-type "text/html; charset=utf-8") headers)))
-    `(,code ,headers (,body)) ))
+(defun http-response (body &key (code 200) (headers nil) (cache nil))
+  "An HTML response: BODY, a string, with status CODE and the extra HEADERS, a
+plist. CACHE, when given, is a cache policy for this response alone, and
+replaces the route's and the module's: a name from `define-cache-policy', a
+name with keys, :no-store, :private, :none, or a plist. See `define-module'.
+
+  (shiso:http-response html :code 404 :cache :no-store)"
+  (let ((headers (append `(:content-type "text/html; charset=utf-8")
+                         headers
+                         (and cache (cache:marker-for cache)))))
+    `(,code ,headers (,body))))
 
 (defun post-request-p ()
   "Return T if the current request method is POST."

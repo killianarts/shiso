@@ -49,6 +49,8 @@ Goal-driven recipes. Skim by title until one matches your problem.
   in development and tests
 - [[file:how-to/measure-request-time.org][Measure request time]] — the =Server-Timing= header, the access
   log, slow requests and repeated queries
+- [[file:how-to/cache-pages-and-purge-cdn.org][Cache pages and purge the CDN]] — cache policies, =Cache-Control=
+  headers, and Cloudflare purges when content changes
 - [[file:how-to/set-up-authentication.org][Set up authentication in a new project]]
 - [[file:how-to/add-translations.org][Add translations]]
 - [[file:how-to/customize-the-scaffolder-templates.org][Customize the scaffolder templates]]
@@ -71,6 +73,8 @@ parameter shapes, return values, and one-line examples.
 - [[file:reference/i18n.org][i18n]] — =translate=, catalogs, locale middleware
 - [[file:reference/sitemaps.org][sitemaps]] — =define-sitemap=, =/sitemap.xml=
 - [[file:reference/mail.org][mail]] — =send-mail=, backends, the outbox, =:email/= settings
+- [[file:reference/caching.org][caching]] — =define-cache-policy=, =:cache=, =purge-cdn=, the
+  =:cdn/= settings
 - [[file:reference/uploads.org][uploads]] — =request-file=, file validators, storage backends,
   =file-response=, the =:uploads/= settings
 - [[file:reference/validators.org][validators]] — built-in validators, =define-validator= and custom messages

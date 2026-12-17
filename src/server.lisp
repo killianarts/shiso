@@ -9,6 +9,8 @@
                     (#:settei #:almighty-settei)
                     (#:database #:shiso/database)
                     (#:mail #:shiso/mail)
+                    (#:cache #:shiso/cache)
+                    (#:cdn #:shiso/cdn)
                     (#:uploads #:shiso/uploads)
                     (#:mail-queue #:shiso/mail-queue)
                     (#:live-reload #:shiso/live-reload))
@@ -36,18 +38,20 @@ non-local exit rolls back. A transaction opened inside a controller becomes
 a savepoint. Innermost, inside CSRF, so rejected requests open none.
 
 Email the request sends goes once the transaction commits, and not at all if
-it rolls back. Files the request stores are deleted if it rolls back, and files
-it deletes go once it commits."
+it rolls back. So do the CDN purges it asks for. Files the request stores are
+deleted if it rolls back, and files it deletes go once it commits."
   (lambda (env)
     (if (and *atomic-requests*
              mito:*connection*
              (member (getf env :request-method) '(:post :put :patch :delete)))
         (mail:call-with-mail-after-commit
          (lambda ()
-           (uploads:call-with-upload-transaction
+           (cdn:call-with-purge-after-commit
             (lambda ()
-              (dbi:with-transaction mito:*connection*
-                (funcall app env))))))
+              (uploads:call-with-upload-transaction
+               (lambda ()
+                 (dbi:with-transaction mito:*connection*
+                   (funcall app env))))))))
         (funcall app env))))
 
 (defun render-error-page-in-request (env thunk)
@@ -109,7 +113,8 @@ check: without a session, a forged request carries no login."
   "Wrap INNER-APP with the standard shiso middleware stack, outermost first:
 request timing (Server-Timing and the access log), HTTP errors (so it also
 catches errors raised inside session/CSRF handling), uploads (the size limit,
-and multipart bodies read in pieces, before CSRF needs them), session (DB-backed via
+and multipart bodies read in pieces, before CSRF needs them), cache headers
+(outside the session, so it sees a cookie the session adds), session (DB-backed via
 Mito's connection), locale, CSRF protection, then the request transaction.
 The session middleware must precede CSRF so that the CSRF middleware can
 find the session in env.
@@ -126,7 +131,8 @@ it skips timing, the access log, the session and the transaction."
    (timing:wrap-request-timing
     (errors:wrap-http-errors
      (uploads:wrap-uploads
-      (wrap-sessions inner-app sessionless-prefixes))))))
+      (cache:wrap-cache-headers
+       (wrap-sessions inner-app sessionless-prefixes)))))))
 
 (defun ensure-woo-status-lines ()
   "Woo writes status lines from a table that lacks some statuses (428, 429,
@@ -201,4 +207,6 @@ connected; unexpected errors show the debug page until one is."))
   (prog1
       (clack:stop *server-connection*)
     (setf *server-connection* nil)
-    (mail-queue:stop-mail-queue)))
+    (mail-queue:stop-mail-queue)
+    ;; Last: the purges that the stopped requests asked for go out first.
+    (cdn:stop-purge-worker)))
