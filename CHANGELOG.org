@@ -47,6 +47,9 @@ language, and send email from it.
   model, with =shiso:define-changeset=.
 - *Validation.* Write your own checks with =shiso:define-validator=, and
   word each error to suit its form.
+- *Uploads.* Let visitors upload files, such as avatars and PDFs, with
+  =:field-type :file= in =shiso:define-model=. Shiso checks each file,
+  stores it, and removes it again if the request fails.
 - *Email.* Send welcome messages, receipts and other email with
   =shiso:send-mail=, without making visitors wait for your mail
   server. Messages wait in a queue that survives restarts, and Shiso
@@ -270,8 +273,44 @@ language, and send email from it.
 - =define-application= accepts =(:middleware ENTRY*)= for your own Lack
   middleware. Each entry is anything =lack:builder= accepts. See the
   how-to "Add middleware".
+- File uploads, in =shiso/uploads=. See the reference "Uploads" and the
+  how-to "Handle file uploads":
+  - =request-file= and =request-files= return an =uploaded-file=, with
+    its filename, extension, declared type, sniffed type, size and
+    stream, instead of a raw Lack tuple.
+  - =max-file-size=, =min-file-size=, =allowed-extensions=,
+    =allowed-content-types= and =valid-image= check an upload. The last
+    two read the first bytes of the file, not its name. A script
+    declared as a PDF, or a ZIP file declared as a JPEG, fails.
+  - =store-upload=, =open-upload=, =delete-upload=, =upload-url= and
+    =upload-pathname= keep files in a storage backend. The =:local=
+    backend writes under =:uploads/root=, and the =:memory= backend is for
+    tests. Define your own with =storage-backend=.
+  - Generated keys never contain the name that the visitor sent. Every
+    key function rejects =..=, absolute paths and other keys that could
+    leave the root.
+  - A request that changes data keeps files in step with its database
+    transaction. A rollback deletes the files it stored, and a commit
+    deletes the files it replaced.
+  - =file-response= sends a stored file with =nosniff=, and makes HTML,
+    SVG and script files download instead of run. The =shiso-uploads=
+    module serves public files with it.
+  - The =:file= field type for =define-model=, and the =:file= type for
+    =define-changeset=. An edit keeps, replaces or clears the stored
+    file. =changeset-multipart-p= says whether a form needs
+    =enctype="multipart/form-data"=.
+  - The admin shows a file control for a =:file= field, with a link to
+    the current file and a box to remove an optional one.
+  - The settings =:uploads/backend=, =:uploads/root=,
+    =:uploads/url-prefix= and =:uploads/max-request-bytes=.
+- =register-bounds= teaches the contradiction check about a new pair of
+  minimum and maximum validators, as it knows =min-length= and
+  =max-length=.
 
 ** Fixed
+
+- A multipart upload over 1 MiB left a temporary file behind. Shiso now
+  deletes it when the request ends.
 
 - =min-value= and =max-value= now check decimal and floating-point model
   fields. The value stayed a string, so every number passed.
@@ -396,9 +435,28 @@ language, and send email from it.
     with =define-route= instead. A guard no longer protects the former.
 29. If your tests expect a redirect for an unknown path under a guarded
     module, expect a 404.
+30. If your site takes request bodies over 10 MiB, raise
+    =:uploads/max-request-bytes=. A larger request now gets a 413.
+31. To serve uploaded files, mount the =shiso-uploads= module, for
+    example ="/media" shiso-uploads :sessions nil=.
+32. If you read an uploaded file in a controller, copy it before the
+    request ends. Shiso now deletes the temporary file then. A
+    background thread can't read the stream later.
+33. Shiso now lists =babel=, =trivial-mimes=, =trivial-rfc-1123= and
+    =quri= as dependencies. If you vendor your libraries, make sure they
+    are present.
+34. Back up =:uploads/root= with your database. The database holds the
+    keys, and the directory holds the files.
 
 ** Changed
 
+- A request whose =Content-Length= is over =:uploads/max-request-bytes=
+  (10 MiB by default) gets a 413 before Shiso reads the body.
+- =wrap-app= installs the uploads middleware between the error layer
+  and the session layer. Shiso reads a multipart body there, before the
+  CSRF check does.
+- The =:repl= debugger no longer saves a request body over the upload
+  limit for a retry.
 - The admin and the login and signup pages are built from changesets
   and =almighty-html= components. Read them as examples.
 - The admin's submit button reads "Save".

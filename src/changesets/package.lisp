@@ -16,6 +16,7 @@
                 #:changeset-field-help-id
                 #:changeset-field-default
                 #:changeset-field-model-slot
+                #:changeset-field-upload-to
                 #:cast-field-value
                 #:invalid-value
                 #:invalid-value-error
@@ -48,6 +49,7 @@
   (:import-from #:shiso/changesets/context
                 #:field-context
                 #:changeset-field-contexts
+                #:changeset-multipart-p
                 #:request-params)
   (:export
    ;; Definition and construction
@@ -75,6 +77,7 @@
    ;; Render context (headless)
    #:field-context
    #:changeset-field-contexts
+   #:changeset-multipart-p
    #:request-params
    #:resolve-widget
    #:choice-value-string
@@ -95,6 +98,7 @@
    #:changeset-field-help-id
    #:changeset-field-default
    #:changeset-field-model-slot
+   #:changeset-field-upload-to
    ;; Custom field types
    #:cast-field-value
    #:invalid-value

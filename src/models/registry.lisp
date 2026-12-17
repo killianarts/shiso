@@ -28,6 +28,7 @@
    #:field-editablep
    #:field-widget
    #:field-foreign-key
+   #:field-upload-to
    #:get-model-name))
 
 (in-package #:shiso/models/registry)
@@ -82,6 +83,8 @@ Shiso does not know the column type."
   "The Lisp type that the validators of the model FIELD check, or NIL."
   (case (meta:slot-metadata-widget field)
     (:email 'string)
+    ;; The form gives an uploaded file. The column keeps its storage key.
+    (:file 'shiso/uploads/upload:uploaded-file)
     ((nil :textarea :checkbox :url :password :hidden :number :date
       :datetime-local :text-input :select)
      (column-value-type (meta:slot-metadata-col-type field)))
@@ -94,8 +97,10 @@ Shiso does not know the column type."
         (place (list (meta:slot-metadata-name field) "model" model)))
     (unless (meta:slot-metadata-choices field)
       (val:check-value-type place validators (model-value-type field)))
-    (val:check-column-length
-     place validators (column-length (meta:slot-metadata-col-type field)))
+    ;; The column of a :FILE field holds a storage key, not what a user types.
+    (unless (eq (meta:slot-metadata-widget field) :file)
+      (val:check-column-length
+       place validators (column-length (meta:slot-metadata-col-type field))))
     (val:check-bounds place validators)))
 
 (defun register-model (name class fields)
@@ -176,4 +181,6 @@ with that name is registered."
     (field-editablep meta:slot-metadata-editablep)
     (field-widget meta:slot-metadata-widget)
     (field-foreign-key meta:slot-metadata-foreign-key
-     "Return the target-model name string for an FK column, or NIL.")))
+     "Return the target-model name string for an FK column, or NIL.")
+    (field-upload-to meta:slot-metadata-upload-to
+     "Return the key prefix of a :file field, or NIL.")))

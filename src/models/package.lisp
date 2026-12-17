@@ -13,6 +13,7 @@
                 #:slot-metadata-editablep
                 #:slot-metadata-widget
                 #:slot-metadata-foreign-key
+                #:slot-metadata-upload-to
                 #:model-metadata
                 #:make-model-metadata
                 #:model-metadata-class
@@ -38,7 +39,8 @@
                 #:field-blankp
                 #:field-editablep
                 #:field-widget
-                #:field-foreign-key)
+                #:field-foreign-key
+                #:field-upload-to)
   (:import-from #:shiso/models/field-types
                 #:*field-types*
                 #:define-field-type
@@ -65,6 +67,7 @@
    #:slot-metadata-editablep
    #:slot-metadata-widget
    #:slot-metadata-foreign-key
+   #:slot-metadata-upload-to
    #:model-metadata
    #:make-model-metadata
    #:model-metadata-class
@@ -94,6 +97,7 @@
    #:field-editablep
    #:field-widget
    #:field-foreign-key
+   #:field-upload-to
    ;; Field types
    #:*field-types*
    #:define-field-type

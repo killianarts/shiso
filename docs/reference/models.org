@@ -115,6 +115,7 @@ Registered via =define-field-type=. The built-ins:
 | =:datetime= | =:timestamptz=    | =:initarg :NAME=, =:widget :datetime-local=                 |
 | =:date=     | =:date=           | =:initarg :NAME=, =:widget :date=                           |
 | =:decimal=  | =(:numeric (P S))=  | =:initarg :NAME= (requires =:precision=, =:scale=)          |
+| =:file=     | =(:varchar N)=    | =:initarg :NAME=, =:widget :file=, =:upload-to PREFIX=      |
 
 User-provided slot options /win/ over the field-type defaults,
 except =:validators=, where the defaults are /prepended/ to your
@@ -127,6 +128,26 @@ default instead. See [[file:validators.org][Reference: validators]].
 
 Your own field types don't need to return =:initarg=. A slot gets
 =:initarg :NAME= unless the field type or the slot gives one.
+
+** File fields (=:file=)
+
+A =:file= field keeps the /storage key/ of an uploaded file, not the
+file. The key is a short string, so the column is =(:varchar 500)=. Use
+=:max-length= to change the 500.
+
+#+begin_src lisp
+(shiso:define-model profile
+  ((avatar :field-type (or :file :null) :blankp t
+           :upload-to "avatars"
+           :validators ((shiso:valid-image)))))
+#+end_src
+
+=:upload-to= is the key prefix, and =shiso:field-upload-to= reads it. The
+validators check an =uploaded-file=, such as =max-file-size= and
+=valid-image=. A length validator on a file field is a contradiction.
+
+A changeset made from the model reads, stores and clears the file. See
+[[file:changesets.org][Reference: changesets]] and [[file:uploads.org][Reference: uploads]].
 
 ** Foreign keys (=:foreign-key=)
 

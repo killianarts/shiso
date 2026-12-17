@@ -35,7 +35,7 @@ It renders no HTML: you write the markup, using plain data from
 
 ** Field options
 
-| =:type=                 | =:string= (default), =:text=, =:email=, =:integer=, =:decimal=, =:boolean=, =:choice=, =:date=, =:datetime= |
+| =:type=                 | =:string= (default), =:text=, =:email=, =:integer=, =:decimal=, =:boolean=, =:choice=, =:date=, =:datetime=, =:file= |
 | =:requiredp=            | =T= by default, except for =:boolean=                              |
 | =:max-length=           | Longest allowed text                                               |
 | =:choices=              | List of values or =(value . "Label")= pairs; sets the type to =:choice= |
@@ -45,6 +45,8 @@ It renders no HTML: you write the markup, using plain data from
 | =:help-text=, =:help-id= | Help text, and its optional message ID                            |
 | =:default=, =:initial=  | Value shown before anything is submitted                           |
 | =:virtual=              | =T= to never save the field to the model                           |
+| =:upload-to=            | Key prefix for a =:file= field, such as ="avatars"=               |
+| =:storage=              | Storage backend of a =:file= field. The default is the current one |
 
 Shiso evaluates the options on each =cast=, so =:choices= and
 =:default= can come from a variable or a function call.
@@ -134,7 +136,8 @@ Use this when you learn the model only at run time, as the admin does.
 
 ** =request-params=  /function/
 
-Returns the current request's body parameters for =:data=.
+Returns the current request's body parameters for =:data=. Each file
+part becomes an =uploaded-file=, or =NIL= when no one chose a file.
 
 * Validating
 
@@ -178,6 +181,7 @@ not check the model's own validators again when you change a field's
 | =:choice=    | A declared choice; never interns the text                | The declared value    |
 | =:date=      | =YYYY-MM-DD=                                             | =local-time:timestamp= |
 | =:datetime=  | A date, with an optional time and offset                 | =local-time:timestamp= |
+| =:file=      | An =uploaded-file=, or a file part of a request          | =uploaded-file=       |
 
 A =:decimal= value is exact: ="19.99"= becomes =1999/100=. Input can be
 up to 400 characters long, and the number must be smaller than 10^18. A model's numeric, decimal and floating-point
@@ -228,10 +232,50 @@ a plist:
 
 Never build that plist from submitted data.
 
-Two rules protect stored data:
+Three rules protect stored data:
 
 - A blank =:password= field keeps the stored value on update.
 - A blank value in a nullable column becomes =NULL=.
+- A =:file= field keeps its stored file unless the form sends a new one.
+
+** Files
+
+A =:file= field holds an =uploaded-file= after validation. A model field
+with =:field-type :file= takes this type from its widget. The column
+holds the storage key.
+
+=save-changeset= stores a new file with =store-upload=, under the
+field's =:upload-to= prefix, and writes the key to the column. It stores
+files only after every field is valid. If the save fails, it deletes
+the files it stored.
+
+When you edit a record, a file field behaves in these ways:
+
+| The form sends        | The result                                                    |
+|-----------------------+---------------------------------------------------------------|
+| A new file            | Shiso stores it and deletes the old file after the save       |
+| No file               | The stored file stays                                         |
+| =NAME-clear= ticked   | An optional field becomes =NULL=, and Shiso deletes the file  |
+| =NAME-clear= and a file | The new file wins                                           |
+
+A required field can't be cleared. =NAME-clear= is the field's name in
+lower case, followed by =-clear=.
+
+For an optional field cleared this way, =cleaned-value= returns
+=:clear=. Don't copy that value into a model slot yourself.
+
+A changeset field of type =:file= that is not tied to a model has no
+=:upload-to=. Its cleaned value is the =uploaded-file=. Store it with
+=shiso:store-upload=.
+
+=changeset-multipart-p= tells you whether a form needs
+=enctype="multipart/form-data"=:
+
+#+begin_src lisp
+(shiso:changeset-multipart-p CHANGESET) => boolean
+#+end_src
+
+It is true when the changeset has a file field.
 
 * Rendering
 
@@ -258,6 +302,19 @@ Two rules protect stored data:
 
 =:value= holds the submitted text after a submission. Before one, it
 holds the record's value or the default.
+
+A field with the =:file= widget has four more keys:
+
+| Key               | Value                                                         |
+|-------------------+---------------------------------------------------------------|
+| =:current-value=  | The storage key of the file that the record holds, or =NIL=   |
+| =:current-url=    | The URL that serves that file, or =NIL=                       |
+| =:clear-name=     | The =name= of the checkbox that removes the file, or =NIL=    |
+| =:clear-checkedp= | True when that checkbox came back ticked                      |
+
+=:value= of a file field is always the empty string. A browser never
+accepts a value for a file input. =:clear-name= is =NIL= when the field is
+required, or when the record holds no file.
 
 ** =changeset-field-contexts=  /function/
 

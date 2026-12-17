@@ -38,8 +38,11 @@
     (list :type type
           :requiredp (and (not (eq type :boolean))
                           (not (models:field-blankp meta)))
-          :max-length (when (and (consp inner) (eq (first inner) :varchar))
+          ;; A :FILE column holds a storage key, not what the user sends.
+          :max-length (when (and (consp inner) (eq (first inner) :varchar)
+                                 (not (eq type :file)))
                         (second inner))
+          :upload-to (models:field-upload-to meta)
           :choices choices
           :validators (models:field-validators meta)
           :widget widget

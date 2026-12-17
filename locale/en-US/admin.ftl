@@ -9,3 +9,5 @@ admin-page-title = { $title } — Admin
 admin-list-title = { $model } List
 admin-create-title = Create { $model }
 admin-edit-title = Edit { $model } #{ $id }
+admin-file-current = Current file:
+admin-file-clear = Remove this file

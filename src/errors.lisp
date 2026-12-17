@@ -583,10 +583,15 @@ use the database."
            (render-error-response (make-condition 'internal-server-error :cause c) env))))))
 
 (defun snapshot-raw-body (env)
-  "The request body as octets, read once, so that each retry can read it."
+  "The request body as octets, read once, so that each retry can read it.
+NIL for a body over :uploads/max-request-bytes."
   (let ((stream (getf env :raw-body))
-        (length (getf env :content-length)))
-    (when stream
+        (length (getf env :content-length))
+        (limit (ignore-errors (settei:setting :uploads/max-request-bytes))))
+    ;; A body over the upload limit gets a 413 without being read, so a
+    ;; retry has nothing to read either.
+    (when (and stream
+               (not (and limit (integerp length) (> length limit))))
       (if (and (integerp length) (plusp length))
           (let* ((buffer (make-array length :element-type '(unsigned-byte 8)))
                  (end (read-sequence buffer stream)))

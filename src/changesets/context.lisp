@@ -4,10 +4,12 @@
                     (#:changeset #:shiso/changesets/changeset)
                     (#:i18n #:shiso/i18n)
                     (#:internal #:shiso/internal)
-                    (#:req #:lack/request))
+                    (#:req #:lack/request)
+                    (#:uploads #:shiso/uploads))
   (:export
    #:field-context
    #:changeset-field-contexts
+   #:changeset-multipart-p
    #:request-params))
 
 (in-package #:shiso/changesets/context)
@@ -67,6 +69,30 @@ says that someone typed it, so a string stays exactly as it is."
                     :selectedp (string-equal string value))))
           (fields:changeset-field-choices field)))
 
+(defun file-field-context (changeset field)
+  "The keys of a field context that only a :FILE field has. A file control
+is never prefilled, so :VALUE is \"\". :CURRENT-VALUE is the key of the file
+that the record being edited holds, and :CURRENT-URL the URL that serves it.
+:CLEAR-NAME is NIL unless there is a file to remove and the field is optional."
+  (let* ((name (symbol-name (fields:changeset-field-name field)))
+         (key (changeset:stored-file-key changeset field))
+         (clear-name (format nil "~A-clear" (string-downcase name))))
+    (list :current-value key
+          :current-url (and key
+                            (ignore-errors
+                             (uploads:upload-url
+                              key :backend (fields:changeset-field-storage field))))
+          :clear-name (and key (not (fields:changeset-field-requiredp field))
+                           clear-name)
+          :clear-checkedp (and (changeset:clear-requested-p changeset field) t))))
+
+(defun changeset-multipart-p (changeset)
+  "True when CHANGESET has a file field, so that its form must use
+enctype=\"multipart/form-data\"."
+  (and (find :file (changeset:changeset-fields changeset)
+             :key #'fields:resolve-widget)
+       t))
+
 (defun field-context (changeset designator)
   "Return a plist describing how to render the field DESIGNATOR of CHANGESET.
 
@@ -82,7 +108,14 @@ DESIGNATOR is a field, or a symbol or string naming one. The keys are:
   :requiredp    true when the field cannot be blank
   :widget       the widget keyword
   :max-length   the longest allowed text, or NIL
-  :choices      for a choice field, (:value :label :selectedp) plists"
+  :choices      for a choice field, (:value :label :selectedp) plists
+
+A :file field also has:
+  :current-value  the storage key of the file the record holds, or NIL
+  :current-url    the URL that serves that file, or NIL
+  :clear-name     the name of the checkbox that asks to remove the file, or
+                  NIL when there is no file or the field is required
+  :clear-checkedp true when that box came back ticked"
   (let* ((field (or (changeset:find-changeset-field changeset designator)
                     (error "No field named ~A in ~S." designator changeset)))
          (name (fields:changeset-field-name field))
@@ -91,35 +124,49 @@ DESIGNATOR is a field, or a symbol or string naming one. The keys are:
          (checkbox (eq widget :checkbox))
          (help (fields:changeset-field-help-text field)))
     (multiple-value-bind (source submittedp) (source-value changeset field)
-      (let ((value (cond ((eq widget :password) "")
+      (let ((value (cond ((member widget '(:password :file)) "")
                          (checkbox (if (checkedp source) "on" ""))
                          (t (format-value type source submittedp)))))
-        (list :name name
-              :name-string (string-downcase (symbol-name name))
-              :type type
-              :label (localize (fields:changeset-field-label-id field)
-                               (fields:changeset-field-label field))
-              :help-text (and help (localize (fields:changeset-field-help-id field) help))
-              :value value
-              :checkedp (and checkbox (checkedp source))
-              :errors (changeset:field-errors changeset name)
-              :requiredp (fields:changeset-field-requiredp field)
-              :widget widget
-              :max-length (and (fields:string-field-p field)
-                               (fields:changeset-field-max-length field))
-              :choices (choice-contexts field value))))))
+        (let ((context
+                (list :name name
+                      :name-string (string-downcase (symbol-name name))
+                      :type type
+                      :label (localize (fields:changeset-field-label-id field)
+                                       (fields:changeset-field-label field))
+                      :help-text (and help (localize (fields:changeset-field-help-id field) help))
+                      :value value
+                      :checkedp (and checkbox (checkedp source))
+                      :errors (changeset:field-errors changeset name)
+                      :requiredp (fields:changeset-field-requiredp field)
+                      :widget widget
+                      :max-length (and (fields:string-field-p field)
+                                       (fields:changeset-field-max-length field))
+                      :choices (choice-contexts field value))))
+          (if (eq widget :file)
+              (append context (file-field-context changeset field))
+              context))))))
 
 (defun changeset-field-contexts (changeset)
   "The FIELD-CONTEXT of each field of CHANGESET, in order."
   (mapcar (lambda (field) (field-context changeset field))
           (changeset:changeset-fields changeset)))
 
+(defun param-value (value)
+  "VALUE, a request parameter. A file part, which Lack gives as (stream
+filename content-type), becomes an UPLOADED-FILE, or NIL when no one chose a
+file."
+  (if (and (consp value) (streamp (first value)))
+      (let ((upload (uploads:upload-from-parameter value)))
+        (if (uploads:empty-upload-p upload) nil upload))
+      value))
+
 (defun request-params ()
-  "The current request's body parameters, as an alist of (name . value)
-strings for the :DATA of CAST. Signal an error outside a request."
+  "The current request's body parameters, as an alist of (name . value) for
+the :DATA of CAST. A value is a string, or an UPLOADED-FILE for a file the
+user chose. Signal an error outside a request."
   (let ((request shiso/requests:*request*))
     (unless request
       (error "REQUEST-PARAMS called outside a request."))
     (mapcar (lambda (pair)
-              (cons (string-downcase (car pair)) (cdr pair)))
+              (cons (string-downcase (car pair)) (param-value (cdr pair))))
             (req:request-body-parameters request))))

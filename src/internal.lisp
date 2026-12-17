@@ -25,8 +25,10 @@
    #:write-log
    ;; Registries
    #:define-registry
-   ;; Directories
-   #:resolve-existing-directory))
+   ;; Directories and paths
+   #:resolve-existing-directory
+   #:safe-relative-path-p
+   #:file-under))
 
 (in-package #:shiso/internal)
 
@@ -101,6 +103,22 @@ machine the program was copied to. Otherwise NIL."
     (or (existing baked)
         (and relative
              (existing (merge-pathnames relative (uiop:getcwd)))))))
+
+(defun safe-relative-path-p (path)
+  "True when PATH, which may come from a request, can only name a file inside
+the directory it is merged with. It has no empty, \".\" or \"..\" segment, so it
+isn't absolute. No segment starts with \"~\", which would name a home
+directory, and there is no backslash, which would escape a character."
+  (and (notany (lambda (char) (member char '(#\\ #\Nul))) path)
+       (loop for segment in (uiop:split-string path :separator "/")
+             never (or (member segment '("" "." "..") :test #'string=)
+                       (char= (char segment 0) #\~)))))
+
+(defun file-under (relative-path directory)
+  "The pathname of RELATIVE-PATH, written with \"/\", under DIRECTORY. It isn't
+read as a Lisp namestring, in which \"SYS:\" would name a logical host and so
+lead anywhere."
+  (uiop:merge-pathnames* (uiop:parse-unix-namestring relative-path) directory))
 
 ;;; Plists --------------------------------------------------------------------
 

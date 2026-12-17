@@ -18,7 +18,7 @@
 
 (defparameter *shiso-slot-keys*
   '(:verbose-name :help-text :validators :choices :blankp :editablep :widget
-    :field-type :foreign-key)
+    :field-type :foreign-key :upload-to)
   "Slot option keys that shiso extracts as field metadata.")
 
 (defun strip-shiso-keys (slot-def)

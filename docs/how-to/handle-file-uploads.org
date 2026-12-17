@@ -1,0 +1,258 @@
+#+TITLE: How to handle file uploads
+#+OPTIONS: toc:2 num:nil
+
+Your site can accept files, such as an avatar or a PDF. Shiso reads the
+upload, checks it, stores it and serves it back. This guide shows two
+ways to use that: a form that belongs to a model, and an endpoint that
+takes one file at a time.
+
+Signatures: [[file:../reference/uploads.org][reference: uploads]].
+
+* Attach a file to a model
+
+Declare the field with =:field-type :file=. The column holds the
+storage key of the file, not the file itself.
+
+#+begin_src lisp
+(shiso:define-model profile
+  ((name   :field-type :char :max-length 80)
+   (avatar :field-type (or :file :null) :blankp t
+           :upload-to "avatars"
+           :validators ((shiso:valid-image)
+                        (shiso:max-file-size (* 2 1024 1024))))))
+#+end_src
+
+=:upload-to= is a key prefix. Shiso stores a new file as
+=avatars/2026/12/<random>.jpg=. It never uses the name the visitor sent.
+
+Make a changeset from the model:
+
+#+begin_src lisp
+(shiso:define-changeset profile-form ()
+  (:model profile))
+#+end_src
+
+Pass =shiso:request-params= as the data. It turns each file part into an
+=uploaded-file=. Save with =shiso:save-changeset=:
+
+#+begin_src lisp
+(defun update-profile (id)
+  (let* ((profile (shiso:get-or-404 'profile :id id))
+         (form (shiso:cast 'profile-form
+                           :data (shiso:request-params)
+                           :instance profile)))
+    (if (shiso:validate-changeset form)
+        (progn (shiso:save-changeset form)
+               (shiso:redirect-response "/profile"))
+        (render-profile-page form))))
+#+end_src
+
+Shiso stores the file only after every field is valid. A form with one
+error stores nothing.
+
+** Set enctype on your form
+
+A browser sends files only in a form with
+=enctype="multipart/form-data"=. Ask the changeset whether it needs one:
+
+#+begin_src lisp
+(form :action "/profile" :method "POST"
+      :enctype (when (shiso:changeset-multipart-p form)
+                 "multipart/form-data")
+  (shiso:ac-csrf-input)
+  ...)
+#+end_src
+
+The admin sets this for you.
+
+** Draw the file control
+
+=shiso:field-context= returns the data for the control. A file field has
+four extra keys:
+
+| =:current-value=  | The key of the stored file, or =NIL=                |
+| =:current-url=    | The URL that serves it, or =NIL=                    |
+| =:clear-name=     | The =name= of the checkbox that removes the file, or =NIL= |
+| =:clear-checkedp= | True when that checkbox came back ticked            |
+
+=:clear-name= is =NIL= for a required field, and for a record with no file
+to remove. Never fill the file input. A browser doesn't allow it, and
+=:value= is always the empty string.
+
+#+begin_src lisp
+(let ((field (shiso:field-context form 'avatar)))
+  (when (getf field :current-value)
+    (a :href (getf field :current-url) "Current avatar"))
+  (when (getf field :clear-name)
+    (label (input :type "checkbox" :name (getf field :clear-name))
+           "Remove it"))
+  (input :type "file" :name "avatar"))
+#+end_src
+
+** What an edit does
+
+Each edit of a record follows these rules:
+
+- A new file replaces the old one. Shiso deletes the old file after the
+  record is saved.
+- An empty file control keeps the stored file.
+- A ticked clear box removes the file of an optional field. The column
+  becomes =NIL=.
+- A required field cannot be cleared. The form reports the same error as
+  for a missing file.
+- A new file wins over a ticked clear box.
+
+* Take one file per request
+
+A page that sends each file with =fetch= does not need a changeset. Read
+the file, check it, store it and answer with the key:
+
+#+begin_src lisp
+(defun ingest-photo ()
+  (let ((photo (shiso:request-file "photo")))
+    (unless photo
+      (shiso:abort-with 400 :message "Choose a photo."))
+    (let ((errors (shiso:run-validators
+                   (list (shiso:valid-image)
+                         (shiso:max-file-size (* 20 1024 1024)))
+                   photo)))
+      (when errors
+        (shiso:abort-with 422 :message (first errors))))
+    (let ((key (shiso:store-upload photo :prefix "photos")))
+      (shiso:json-response (format nil "{\"key\": \"~A\"}" key)
+                           :code 201))))
+#+end_src
+
+=shiso:request-file= returns an =uploaded-file=, or =NIL= when the
+request has no file by that name. Use =shiso:request-files= when a field
+carries several files.
+
+Hash or process the file inside the same request. The =uploaded-file=
+holds a stream that Shiso closes when the request ends. To read the
+bytes, call =shiso:uploaded-file-octets=.
+
+* Serve the files
+
+Mount the =shiso-uploads= module where the files should appear:
+
+#+begin_src lisp
+(shiso:define-application application ()
+  (:modules
+   ("/media" shiso-uploads :sessions nil)
+   (""       pages)))
+#+end_src
+
+With the default settings, =GET /media/avatars/2026/12/ab12.jpg= sends
+that file. The module is not mounted unless you list it, so a private
+file is never served by accident.
+
+The module sends =X-Content-Type-Options: nosniff= with every file.
+HTML, SVG and script files download as attachments instead of running
+in your site's origin.
+
+To serve a file from your own controller, for example after a login
+check, call =shiso:file-response=:
+
+#+begin_src lisp
+(defun download-invoice (id)
+  (let ((invoice (shiso:get-or-404 'invoice :id id)))
+    (check-owner invoice)
+    (shiso:file-response (invoice-file invoice)
+                         :disposition :attachment
+                         :filename "invoice.pdf")))
+#+end_src
+
+Keep private files out of the =shiso-uploads= module and serve them this
+way.
+
+* Choose where files live
+
+By default, Shiso writes files under =media/=, next to where the server
+runs. Set a different directory and URL prefix in your settings:
+
+#+begin_src lisp
+(shiso:configure
+  (:uploads :root #p"/var/www/media/"
+            :url-prefix "/media/"
+            :max-request-bytes (* 25 1024 1024)))
+#+end_src
+
+Back up the root directory with your database. The database holds only
+the keys.
+
+In tests the backend is =:memory=, so no file touches the disk. See
+[[*Test code that stores files][Test code that stores files]].
+
+* Limit the size of a request
+
+=:uploads/max-request-bytes= is the most bytes any request may carry.
+The default is 10 MiB. A request with a =Content-Length= over the limit
+gets a 413 before Shiso parses it. A multipart body that grows past the
+limit while Shiso reads it gets a 413 too.
+
+The server has already read the body from the socket when your
+application runs, because Woo buffers a request before it calls the
+application. The limit protects your application's memory and disk. It
+does not stop the transfer. To refuse large bodies earlier, set a limit
+in the proxy in front of Shiso, such as =client_max_body_size= in nginx.
+
+Parts over 1 MiB go to a temporary file. Shiso deletes it when the
+request ends, even when the request fails.
+
+* Check the file, not its name
+
+A visitor controls the filename and the declared type. Prefer checks on
+the content:
+
+- =valid-image= reads the first bytes of the file.
+- =allowed-content-types= checks the type those bytes show, by default.
+  Pass =:sniff nil= to trust the declared type.
+- =allowed-extensions= checks the name only. Use it with a content check,
+  not instead of one.
+
+SVG can carry script, so =valid-image= rejects it unless you list =:svg=
+in =:formats=. If you accept SVG, serve it as an attachment, as
+=shiso:file-response= does by default.
+
+* Store files in a transaction
+
+Shiso wraps each POST, PUT, PATCH and DELETE in a database transaction.
+Files follow the same rules:
+
+- When the transaction rolls back, Shiso deletes the files the request
+  stored.
+- When it commits, Shiso deletes the files the request replaced or
+  removed.
+
+This holds for files stored with =shiso:store-upload= and for files
+stored by =shiso:save-changeset=. Outside a request, such as in a
+command, files are written and deleted at once.
+
+* Test code that stores files
+
+Bind the memory backend in a test. It keeps files in the image, so a
+test leaves nothing on disk:
+
+#+begin_src lisp
+(let ((shiso:*storage-backend* (make-instance 'shiso:memory-storage-backend)))
+  (let ((key (shiso:store-upload
+              (shiso:make-uploaded-file-from-octets bytes :filename "a.png"))))
+    (assert-true (shiso:upload-exists-p key))
+    (assert-equal (list key) (shiso:memory-storage-keys))))
+#+end_src
+
+Build a multipart request body in a test with =multipart-body= from
+=t/helpers.lisp=. It returns the bytes and the =Content-Type= header.
+
+* Use your own storage
+
+Define a subclass of =shiso:storage-backend= and methods for
+=storage-save=, =storage-open=, =storage-delete=, =storage-exists-p= and
+=storage-url=. Then bind or set =shiso:*storage-backend*= to an instance:
+
+#+begin_src lisp
+(setf shiso:*storage-backend* (make-instance 's3-storage-backend))
+#+end_src
+
+=:uploads/backend= accepts only =:local= and =:memory=. A backend of your
+own needs =*storage-backend*=.

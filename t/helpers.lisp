@@ -9,6 +9,7 @@
    #:response-header
    #:response-body
    #:form-body
+   #:multipart-body
    #:with-request-env
    ;; CSRF-protected module requests
    #:call-module
@@ -32,13 +33,14 @@
 (defun make-test-env (path &key (method :GET) (query nil query-p)
                                 (accept "text/html") (host "localhost:5000")
                                 hx headers (remote-addr "127.0.0.1")
-                                body session session-options)
+                                body content-type session session-options)
   "Build a Lack request environment for PATH.
 
 When PATH contains a query string (e.g. \"/hello?a=1\") and :QUERY is not
 supplied, :path-info gets the path portion and :request-uri keeps the full
 string. When :QUERY is supplied, :request-uri is PATH?QUERY.
-HEADERS is a plist of lowercase header names and values."
+HEADERS is a plist of lowercase header names and values. BODY is a string or a
+vector of bytes. CONTENT-TYPE defaults to a URL-encoded form's."
   (let* ((qpos (position #\? path))
          (path-info (if qpos (subseq path 0 qpos) path))
          (request-uri (cond
@@ -49,7 +51,10 @@ HEADERS is a plist of lowercase header names and values."
                          (qpos (subseq path (1+ qpos)))
                          (t "")))
          (h (make-hash-table :test 'equal))
-         (octets (and body (flex:string-to-octets body :external-format :utf-8))))
+         (octets (and body
+                      (if (stringp body)
+                          (flex:string-to-octets body :external-format :utf-8)
+                          (coerce body '(simple-array (unsigned-byte 8) (*)))))))
     (when accept (setf (gethash "accept" h) accept))
     (when host (setf (gethash "host" h) host))
     (when hx (setf (gethash "hx-request" h) "true"))
@@ -68,10 +73,10 @@ HEADERS is a plist of lowercase header names and values."
            :remote-addr remote-addr
            :remote-port 12345
            :headers h
-           :content-type (and body "application/x-www-form-urlencoded")
+           :content-type (and body (or content-type "application/x-www-form-urlencoded"))
            :content-length (and body (length octets))
            :raw-body (flex:make-in-memory-input-stream (or octets #()))
-           :input (make-string-input-stream (or body "")))
+           :input (make-string-input-stream (if (stringp body) body "")))
      (when session
        (list :lack.session session
              :lack.session.options (or session-options (list :id "test-sid")))))))
@@ -90,21 +95,58 @@ HEADERS is a plist of lowercase header names and values."
   "PARAMS, an alist of strings, encoded as a URL-encoded form body."
   (quri:url-encode-params params))
 
+(defun multipart-body (parts &key (boundary "----shiso-test-boundary"))
+  "PARTS as a multipart/form-data body. Return the body's bytes and its
+Content-Type. A part is (NAME . STRING) for a field, or (NAME FILENAME
+CONTENT-TYPE DATA) for a file, where DATA is a string or a vector of bytes."
+  (let ((out (flex:make-in-memory-output-stream))
+        (crlf (coerce '(#\Return #\Newline) 'string)))
+    (flet ((text (&rest strings)
+             (write-sequence (flex:string-to-octets (apply #'concatenate 'string strings)
+                                                    :external-format :utf-8)
+                             out)))
+      (dolist (part parts)
+        (if (stringp (cdr part))
+            (text "--" boundary crlf
+                  "Content-Disposition: form-data; name=\"" (car part) "\"" crlf crlf
+                  (cdr part) crlf)
+            (destructuring-bind (name filename type data) part
+              (text "--" boundary crlf
+                    "Content-Disposition: form-data; name=\"" name "\"; filename=\""
+                    filename "\"" crlf
+                    "Content-Type: " type crlf crlf)
+              (write-sequence (if (stringp data)
+                                  (flex:string-to-octets data :external-format :utf-8)
+                                  data)
+                              out)
+              (text crlf))))
+      (text "--" boundary "--" crlf))
+    (values (flex:get-output-stream-sequence out)
+            (format nil "multipart/form-data; boundary=~A" boundary))))
+
 (defmacro with-request-env ((env) &body body)
   "Run BODY with shiso:*request* bound to a request made from ENV."
   `(let ((shiso/requests:*request* (lack/request:make-request ,env)))
      ,@body))
 
-(defun call-module (name path session &key (method :GET) params)
+(defun call-module (name path session &key (method :GET) params multipart)
   "Request PATH from the module NAME behind the CSRF middleware, as a
-program serves it. PARAMS is an alist of strings, sent as the form body."
-  (let ((app (lambda (env)
-               (lack/component:call (shiso:get-module name) env))))
-    (funcall (funcall lack/middleware/csrf:*lack-middleware-csrf* app)
-             (make-test-env path
-                            :method method
-                            :session session
-                            :body (and params (form-body params))))))
+program serves it. PARAMS is an alist of strings, sent as the form body.
+MULTIPART is a list of parts, as for MULTIPART-BODY, sent as a multipart
+body through WRAP-UPLOADS, as a program reads it."
+  (let* ((app (lambda (env)
+                (lack/component:call (shiso:get-module name) env)))
+         (guarded (funcall lack/middleware/csrf:*lack-middleware-csrf* app)))
+    (if multipart
+        (multiple-value-bind (body type) (multipart-body multipart)
+          (funcall (shiso/uploads:wrap-uploads guarded)
+                   (make-test-env path :method method :session session
+                                       :body body :content-type type)))
+        (funcall guarded
+                 (make-test-env path
+                                :method method
+                                :session session
+                                :body (and params (form-body params)))))))
 
 (defun csrf-token-in (response)
   "The CSRF token in RESPONSE's hidden input, or NIL."

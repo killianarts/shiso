@@ -14,6 +14,7 @@
    #:slot-metadata-editablep
    #:slot-metadata-widget
    #:slot-metadata-foreign-key
+   #:slot-metadata-upload-to
    ;; Model metadata
    #:model-metadata
    #:make-model-metadata
@@ -33,7 +34,8 @@
   (blankp nil)  ; t = field may be blank; nil = required
   (editablep t) ; nil = excluded from forms entirely
   widget        ; keyword override for rendering (:textarea, :hidden, etc.)
-  foreign-key)  ; string -- target model name for FK columns, or nil
+  foreign-key   ; string -- target model name for FK columns, or nil
+  upload-to)    ; string -- key prefix for a :file field, such as "avatars/", or nil
 
 (defstruct model-metadata
   "Metadata for a model: its CLOS class and ordered field definitions."

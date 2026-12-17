@@ -20,6 +20,8 @@
    #:changeset-field-default
    #:changeset-field-model-slot
    #:changeset-field-nullablep
+   #:changeset-field-upload-to
+   #:changeset-field-storage
    ;; Coercion
    #:cast-value
    #:cast-field-value
@@ -59,7 +61,11 @@
    (default    :initarg :default    :reader changeset-field-default    :initform nil)
    ;; The model slot the value is saved to, or NIL for a virtual field.
    (model-slot :initarg :model-slot :reader changeset-field-model-slot :initform nil)
-   (nullablep  :initarg :nullablep  :reader changeset-field-nullablep  :initform nil)))
+   (nullablep  :initarg :nullablep  :reader changeset-field-nullablep  :initform nil)
+   ;; The key prefix of a :FILE field, such as "avatars/".
+   (upload-to  :initarg :upload-to  :reader changeset-field-upload-to  :initform nil)
+   ;; The storage backend of a :FILE field, or NIL for the current one.
+   (storage    :initarg :storage    :reader changeset-field-storage    :initform nil)))
 
 (defun normalize-choices (choices)
   "Return CHOICES as an alist of (value . label).
@@ -119,6 +125,7 @@ Pair it with a CAST-FIELD-VALUE method when TYPE is your own."))
   (and widget (gethash widget *widget-types*)))
 
 (register-widget-type :email :email)
+(register-widget-type :file :file)
 
 (defun resolve-widget (field)
   "Return the widget keyword for FIELD: its :WIDGET, else one for its type."
@@ -131,6 +138,7 @@ Pair it with a CAST-FIELD-VALUE method when TYPE is your own."))
         (:choice   :select)
         (:date     :date)
         (:datetime :datetime-local)
+        (:file     :file)
         (t         :text-input))))
 
 ;;; ----------------------------------------------------------------------
@@ -335,8 +343,26 @@ LOCAL-TIME:*DEFAULT-TIMEZONE*, the zone SHISO formats it back in."
   (cast-timestamp raw))
 
 (defun blank-value-p (value)
-  "True when VALUE is what a field without input holds."
-  (or (null value) (equal value "")))
+  "True when VALUE is what a field without input holds. An upload with no
+file, as a browser sends for a file control no one used, is blank."
+  (or (null value) (equal value "")
+      (and (shiso/uploads/upload:uploaded-file-p value)
+           (shiso/uploads/upload:empty-upload-p value))
+      ;; A file part as Lack makes it: (stream filename content-type).
+      (and (consp value) (streamp (first value))
+           (shiso/uploads/upload:empty-upload-p
+            (shiso/uploads/upload:upload-from-parameter value)))))
+
+(defmethod cast-field-value ((type (eql :file)) raw field)
+  (declare (ignore field))
+  (let ((file (typecase raw
+                (shiso/uploads/upload:uploaded-file raw)
+                (cons (shiso/uploads/upload:upload-from-parameter raw)))))
+    (cond ((null file)
+           (reject-as "validators-invalid-file" "Upload a valid file."))
+          ;; A file control that no one used.
+          ((shiso/uploads/upload:empty-upload-p file) nil)
+          (t file))))
 
 (defun cast-value (field raw)
   "Cast RAW, the submitted value of FIELD or NIL, to the field's type.
@@ -344,7 +370,10 @@ Blank input gives \"\" for a text field and NIL for any other. Signal
 INVALID-VALUE-ERROR when RAW does not fit the type."
   (if (or (null raw)
           (and (stringp raw)
-               (string= "" (if (password-field-p field) raw (trim raw)))))
+               (string= "" (if (password-field-p field) raw (trim raw))))
+          ;; A file control that no one used still sends a part, with no name.
+          (and (eq (changeset-field-type field) :file)
+               (blank-value-p raw)))
       (if (string-field-p field) "" nil)
       (cast-field-value (changeset-field-type field) raw field)))
 
@@ -382,6 +411,7 @@ your own."
     (:integer 'integer)
     (:decimal 'rational)
     (:boolean 'boolean)
+    (:file 'shiso/uploads/upload:uploaded-file)
     ((:date :datetime) 'local-time:timestamp)))
 
 (defun check-field (field place &key (declared (changeset-field-validators field))

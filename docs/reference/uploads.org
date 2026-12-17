@@ -1,0 +1,359 @@
+#+TITLE: Reference: uploads
+#+OPTIONS: toc:2 num:nil
+
+Package: =shiso/uploads=. Every name below is also exported from =shiso=,
+except where a section says otherwise.
+
+Uploads have four layers. Each layer works without the ones after it.
+
+1. The request layer reads a multipart body and gives you an
+   =uploaded-file=.
+2. The validators check the file.
+3. A storage backend keeps the file under a key.
+4. The serving layer sends a stored file back.
+
+For a task-oriented guide, see [[file:../how-to/handle-file-uploads.org][How to handle file uploads]].
+
+* Settings
+
+Set these with =shiso:configure=, under the =:uploads= group.
+
+| Setting                      | Type     | Default                        | Meaning                                              |
+|------------------------------+----------+--------------------------------+------------------------------------------------------|
+| =:uploads/backend=           | choice   | =:memory= in tests, else =:local= | =:local= or =:memory=                             |
+| =:uploads/root=              | pathname | =#p"media/"=                   | Directory of the =:local= backend                    |
+| =:uploads/url-prefix=        | string   | ="/media/"=                    | Goes before a key in =storage-url=                   |
+| =:uploads/max-request-bytes= | integer  | 10485760 (10 MiB)              | The most bytes one request may carry                 |
+
+The environment variables =SHISO_UPLOADS_ROOT= and =MEDIA_ROOT= set
+=:uploads/root=. A relative root is relative to the directory the server
+runs in. =:uploads/url-prefix= starts with =/=, =http://= or =https://=.
+
+* Reading a request
+
+** =uploaded-file=  /struct/
+
+A file that a request uploaded. Read it with these functions:
+
+| =uploaded-file-filename=          | The name without directories or control characters |
+| =uploaded-file-original-filename= | The name as the client sent it                     |
+| =uploaded-file-extension=         | The extension in lower case, without the dot, or =NIL= |
+| =uploaded-file-content-type=      | The type the client declared, in lower case, or =NIL= |
+| =uploaded-file-sniffed-type=      | The type the first bytes show, or =NIL=           |
+| =uploaded-file-size=              | The number of bytes                                |
+| =uploaded-file-stream=            | A binary input stream, at byte 0 until you read it |
+
+The extension is =NIL= unless it is made of letters and digits. The
+client controls the filename and the declared type. Trust the sniffed
+type and the size instead.
+
+** =request-file=  /function/
+
+#+begin_src lisp
+(shiso:request-file NAME) => uploaded-file or NIL
+#+end_src
+
+The first file of the current request that the field =NAME= carries. The
+match ignores case. A file control that no one used gives =NIL=. Signals
+an error outside a request.
+
+** =request-files=  /function/
+
+#+begin_src lisp
+(shiso:request-files NAME) => list-of-uploaded-file
+#+end_src
+
+Every file of the field =NAME=, in the order sent, such as from an input
+with the =multiple= attribute.
+
+** =empty-upload-p=  /function/
+
+#+begin_src lisp
+(shiso:empty-upload-p UPLOAD) => boolean
+#+end_src
+
+True when =UPLOAD= is =NIL=, or has no bytes and no filename. A browser
+sends such a part for a file control that no one used.
+
+** =uploaded-file-octets=  /function/
+
+#+begin_src lisp
+(shiso:uploaded-file-octets UPLOAD) => (unsigned-byte 8) vector
+#+end_src
+
+All the bytes of the upload. It leaves the stream at byte 0. Avoid it
+for large files.
+
+** =make-uploaded-file-from-octets=, =make-uploaded-file-from-stream=  /functions/
+
+#+begin_src lisp
+(shiso:make-uploaded-file-from-octets BYTES &key filename content-type)
+(shiso:make-uploaded-file-from-stream STREAM &key filename content-type)
+#+end_src
+
+Make an =uploaded-file= from data that did not come from a request, such
+as a file you generated or a test fixture. The stream must be a binary
+input stream that supports =file-position=.
+
+** =copy-uploaded-file=  /function/
+
+#+begin_src lisp
+(shiso:copy-uploaded-file UPLOAD DESTINATION) => DESTINATION
+#+end_src
+
+Copies the bytes of =UPLOAD= to =DESTINATION=, a binary output stream or
+a pathname, in 64 KiB pieces. It leaves the stream of =UPLOAD= at byte 0.
+
+** =detect-content-type=  /function/
+
+#+begin_src lisp
+(shiso:detect-content-type SOURCE) => type-string or NIL
+#+end_src
+
+Reads the first 256 bytes of =SOURCE=, a stream or a byte vector. It
+recognizes JPEG, PNG, GIF, WebP, AVIF, HEIF, TIFF, PDF, ZIP, HTML, SVG
+and XML.
+
+* The multipart reader
+
+=shiso/uploads:wrap-uploads= is middleware. =shiso/server:wrap-app=
+installs it outside the session and CSRF middleware, so you do not add
+it. It does four things:
+
+- It answers 413 when =Content-Length= is over =:uploads/max-request-bytes=.
+  It reads none of the body first.
+- It reads a multipart body in 64 KiB pieces and counts the bytes. It
+  answers 413 when the body grows past the limit.
+- It answers 400 for a body that is not valid multipart data, such as a
+  =Content-Type= with no boundary or a body that stops early.
+- It deletes the temporary files of the request when the request ends.
+
+A part over 1 MiB goes to a temporary file in a directory that the
+request owns. A text field over 1 MiB gets a 413.
+
+These limits also apply:
+
+- The boundary is 1 to 70 printable ASCII characters. Any other
+  boundary gets a 400.
+- The headers of one part total at most 16 KiB. More gets a 400.
+- A request has at most 1000 parts. More gets a 413.
+
+A body is read until the stream ends. A stream that answers a read with
+fewer bytes than you asked for is not treated as finished.
+
+The server has already buffered the body when the application runs, as
+Woo does. The limit protects the memory and the disk of your
+application. It does not stop the transfer. To refuse large bodies
+earlier, set a limit in the proxy in front of Shiso.
+
+* Validators
+
+All validators here check an =uploaded-file=. Each accepts =:message=,
+and each has a Fluent message ID. A non-file value passes, as for the
+other validators.
+
+** =max-file-size=, =min-file-size=  /factories/
+
+#+begin_src lisp
+(shiso:max-file-size BYTES &key message) => validator
+(shiso:min-file-size BYTES &key message) => validator
+#+end_src
+
+Reject a file over or under =BYTES=. The message says the size in words,
+such as "10 MB". =min-file-size= and =max-file-size= count as a pair in
+the contradiction checks of [[file:validators.org][validators]].
+
+** =allowed-extensions=  /factory/
+
+#+begin_src lisp
+(shiso:allowed-extensions EXTENSIONS &key message) => validator
+#+end_src
+
+Accepts a file whose extension is in =EXTENSIONS=, such as ='("pdf"
+"txt")=. The check ignores case and a leading dot. It reads the name
+only, so combine it with a content check.
+
+** =allowed-content-types=  /factory/
+
+#+begin_src lisp
+(shiso:allowed-content-types TYPES &key (sniff t) message) => validator
+#+end_src
+
+Accepts a file whose type is in =TYPES=. A pattern may end in =/*=, as in
+="image/*"=. With =:sniff t=, the type that the first bytes show counts,
+so a header cannot call a script a PDF.
+
+Some bytes show no type, or only a container: ZIP and XML. For these the
+declared type counts, with one exception. A declared type that the bytes
+would show, such as =application/pdf=, =text/html= or any raster
+=image/*=, is refused when the bytes don't show it. A script declared as
+a PDF fails, and so does a ZIP file declared as a JPEG. A =.docx= file
+declared as its own type passes. With =:sniff nil=, the declared type
+counts.
+
+** =valid-image=  /factory/
+
+#+begin_src lisp
+(shiso:valid-image &key (formats '(:jpeg :png :gif :webp :avif)) message)
+  => validator
+#+end_src
+
+Accepts a file whose first bytes show an image in one of =FORMATS=. The
+formats are =:jpeg=, =:png=, =:gif=, =:webp=, =:avif=, =:tiff=, =:heif=,
+=:heic= and =:svg=. Add =:svg= only if you serve SVG as an attachment.
+SVG can carry script.
+
+** Messages
+
+| ID                                | English                                          |
+|-----------------------------------+--------------------------------------------------|
+| =validators-max-file-size=        | The file must be { $size } or smaller.           |
+| =validators-min-file-size=        | The file must be at least { $size }.             |
+| =validators-allowed-extensions=   | The file must be one of these types: { $extensions }. |
+| =validators-allowed-content-types= | The file must be one of these types: { $types }. |
+| =validators-valid-image=          | Upload a valid image: { $formats }.              |
+| =validators-invalid-file=         | Upload a valid file.                             |
+
+The last one is the error of a changeset field of type =:file= that
+received something that is not a file.
+
+* Storage
+
+A storage backend keeps files under keys. A key is a relative path made
+of letters, digits and the characters =. _ - /=. It is 1 to 1024
+characters long and has no empty, =.= or =..= part.
+
+Every function that takes a key rejects an invalid one with
+=upload-invalid-key=. A key can't reach outside the storage root.
+
+** =store-upload=  /function/
+
+#+begin_src lisp
+(shiso:store-upload SOURCE &key key prefix filename content-type backend)
+  => key
+#+end_src
+
+Stores =SOURCE= and returns its key. =SOURCE= is an =uploaded-file=, a
+binary input stream, a byte vector or a pathname.
+
+Without =:key=, Shiso makes one: =PREFIX/YYYY/MM/<16 hex digits>.<ext>=.
+The extension comes from the upload, or from =:filename= for a source
+with no name. A key never contains the name the visitor sent.
+
+=:key= is a string, or a function of =SOURCE= that returns one. A given
+key replaces any file under it.
+
+Inside a request that changes data, Shiso deletes the file again if the
+transaction rolls back.
+
+** =open-upload=, =upload-pathname=, =upload-exists-p=, =upload-url=  /functions/
+
+| =(open-upload KEY &key backend)=      | A binary input stream, or =NIL= when there is no file. You close it. |
+| =(upload-pathname KEY &key backend)=  | The file on disk, or =NIL= for a backend that keeps no file         |
+| =(upload-exists-p KEY &key backend)=  | True when a file is stored under =KEY=                              |
+| =(upload-url KEY &key backend)=       | The URL that serves =KEY=                                           |
+
+For the =:local= backend, =upload-url= is =:uploads/url-prefix= followed
+by the key.
+
+** =delete-upload=  /function/
+
+#+begin_src lisp
+(shiso:delete-upload KEY &key backend) => boolean
+#+end_src
+
+Deletes the file. Inside a request that changes data, the file goes when
+the transaction commits, and stays when it rolls back.
+
+** Backends
+
+=storage-backend= is the base class.
+
+| =local-storage-backend=  | Files under =:uploads/root=. A write goes to a temporary file in the same directory, then replaces the target in one step. |
+| =memory-storage-backend= | Files in a hash table in the image. For tests. Its files are lost when the image stops.                                  |
+
+=(setf shiso:*storage-backend* INSTANCE)= or a =let= binding picks a
+backend. It wins over =:uploads/backend=. Without it,
+=shiso:current-storage-backend= follows the setting.
+
+For tests of the memory backend, =shiso:memory-storage-keys= lists the
+stored keys in order, and =shiso:clear-memory-storage= empties it.
+
+To write a backend, subclass =storage-backend= and define methods on:
+
+| =storage-save=         | =(backend source &key key prefix filename content-type)= returns the key |
+| =storage-open=         | =(backend key)= returns a stream or =NIL=                                |
+| =storage-delete=       | =(backend key)= returns true when there was a file                      |
+| =storage-exists-p=     | =(backend key)=                                                         |
+| =storage-url=          | =(backend key)=                                                         |
+| =storage-pathname=     | Optional. =(backend key)= returns a pathname or =NIL=. The default is =NIL=. |
+| =storage-content-type= | Optional. =(backend key)= returns the stored type or =NIL=. The default is =NIL=. |
+
+=shiso:register-storage-backend= names a backend class. =:uploads/backend=
+accepts only =:local= and =:memory=. A backend of your own needs
+=*storage-backend*=.
+
+** Conditions
+
+| =upload-error=         | The base class of the errors below           |
+| =upload-storage-error= | A write or a read failed. =upload-error-cause= is the original error. |
+| =upload-invalid-key=   | A key is not valid                            |
+
+* Transactions
+
+Shiso runs each POST, PUT, PATCH and DELETE request in a database
+transaction. The same boundary covers files:
+
+- A rollback deletes the files the request stored.
+- A commit deletes the files the request replaced or removed.
+- A failed delete after a commit is logged. It does not fail the request.
+
+=shiso/uploads:call-with-upload-transaction= sets this up. The server
+calls it, between the mail and the database transaction. Call it yourself
+only for work outside a request that needs the same rules. A call inside
+another one joins it, and the outer call decides.
+
+* Serving
+
+** =file-response=  /function/
+
+#+begin_src lisp
+(shiso:file-response KEY &key backend content-type disposition filename
+                              cache-control)
+  => response
+#+end_src
+
+A response that sends the stored file =KEY=.
+
+| =:content-type=  | The file's type. Without it, the backend's type, then the one the extension stands for. |
+| =:disposition=   | =:inline= or =:attachment=                                                     |
+| =:filename=      | The name a browser offers when it saves the file                               |
+| =:cache-control= | The value of the =Cache-Control= header                                        |
+
+Every response has =X-Content-Type-Options: nosniff=. A file that a
+browser could run, of type HTML, XHTML, SVG, XML or JavaScript, is an
+attachment unless you pass =:disposition :inline=. A =text/= type gets
+=charset=utf-8=.
+
+An invalid key is a 400 error. A key with no file is a 404 error. A
+file on disk goes out with =Content-Length= and =Last-Modified=. A
+request with a current =If-Modified-Since= gets a 304.
+
+** =shiso-uploads=  /module/
+
+A module with one route, =GET /*=, that calls =file-response=. Mount it
+to serve public files:
+
+#+begin_src lisp
+(:modules ("/media" shiso-uploads :sessions nil))
+#+end_src
+
+An application does not mount it unless you list it. Serve private files
+from your own controller with =file-response=.
+
+* See also
+
+- [[file:../how-to/handle-file-uploads.org][How to handle file uploads]]
+- [[file:changesets.org][Reference: changesets]], for =:file= fields
+- [[file:models.org][Reference: models]], for the =:file= field type
+- [[file:validators.org][Reference: validators]]

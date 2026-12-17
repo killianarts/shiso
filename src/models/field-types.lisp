@@ -225,6 +225,12 @@ Raw slots (no :field-type, no :foreign-key) pass through unchanged."
   (list :col-type :date
         :widget :date))
 
+(define-field-type :file (name &key upload-to (max-length 500))
+  ;; The column holds the storage key of the file, not the file.
+  (list :col-type `(:varchar ,max-length)
+        :widget :file
+        :upload-to upload-to))
+
 (define-field-type :decimal (name &key precision scale)
   ;; SXQL takes the arguments as one list: (:numeric (8 2)).
   (list :col-type `(:numeric (,precision ,scale))))

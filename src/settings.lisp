@@ -141,3 +141,36 @@ failing. Setting this replaces all four."
   "The staticfiles.json manifest COLLECT-STATIC writes and CACHED-STATIC
 reads. Without one, static/staticfiles.json in the directory the server runs
 in.")
+
+;;; Uploads
+
+(settei:define-setting :uploads/backend settei:choice-setting
+  "Where uploaded files are kept. LOCAL writes them under :uploads/root.
+MEMORY keeps them in the image, for tests. In tests MEMORY, otherwise LOCAL."
+  :options '(:local :memory)
+  :default (settei:per-environment :test :memory :otherwise :local))
+
+(settei:define-setting :uploads/root settei:pathname-setting
+  "The directory the LOCAL backend writes to, relative to the directory the
+server runs in unless absolute."
+  :environment '("SHISO_UPLOADS_ROOT" "MEDIA_ROOT")
+  :default #p"media/")
+
+(settei:define-setting :uploads/url-prefix settei:string-setting
+  "What goes before a file's key in its URL, such as /media/ for a module
+mounted at /media, or https://cdn.example.com/media/ for files that a CDN
+serves."
+  :validator (lambda (prefix configuration)
+               (declare (ignore configuration))
+               (unless (or (eql 0 (search "/" prefix))
+                           (eql 0 (search "http://" prefix))
+                           (eql 0 (search "https://" prefix)))
+                 "doesn't start with /, http:// or https://"))
+  :default "/media/")
+
+(settei:define-setting :uploads/max-request-bytes settei:integer-setting
+  "The most bytes a request may carry. Over it, the server answers 413
+without reading the body. A multipart body that grows past it while it is
+read gets 413 as well."
+  :minimum 1
+  :default 10485760)

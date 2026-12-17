@@ -402,29 +402,8 @@ shiso shell              # drop into REPL with app loaded
 
 ## Phase 14: File Uploads
 
-### Goal
-
-Support file upload fields in forms and models.
-
-### Design
-
-Lack/http-body already parses multipart form data. Shiso needs:
-- A `file-field` form field class
-- File storage abstraction (local filesystem initially)
-- Model field type for file references (path stored in DB)
-- Upload size/type validation
-
-```lisp
-(define-model document
-  ((title :col-type (:varchar 200))
-   (file  :col-type (:varchar 500) :widget :file
-          :validators ((max-file-size (* 10 1024 1024))))))
-```
-
-### Files
-- Modify `vendored/shiso/src/forms/fields.lisp` — add `file-field`
-- `vendored/shiso/src/uploads.lisp` (new) — storage backend
-- `vendored/shiso/org/src/uploads.org` (new)
+Redesigned after Shiso replaced `shiso/forms` with headless changesets.
+See `UPLOADS-PLAN.org` for the current design and implementation plan.
 
 ---
 

@@ -229,32 +229,16 @@ Each module's static/ dir is served under /static/<module-name>/."
      shiso/modules:*module-registry*)
     roots))
 
-(defun safe-relative-path-p (path)
-  "True when PATH, which may come from a request, can only name a file inside
-the directory it is merged with. It has no empty, \".\" or \"..\" segment, so it
-isn't absolute. No segment starts with \"~\", which would name a home
-directory, and there is no backslash, which would escape a character."
-  (and (notany (lambda (char) (member char '(#\\ #\Nul))) path)
-       (loop for segment in (uiop:split-string path :separator "/")
-             never (or (member segment '("" "." "..") :test #'string=)
-                       (char= (char segment 0) #\~)))))
-
-(defun file-under (relative-path directory)
-  "The pathname of RELATIVE-PATH, written with \"/\", under DIRECTORY. It isn't
-read as a Lisp namestring, in which \"SYS:\" would name a logical host and so
-lead anywhere."
-  (uiop:merge-pathnames* (uiop:parse-unix-namestring relative-path) directory))
-
 (defun locate-in-roots (relative-path project-root module-roots)
   "Search for RELATIVE-PATH in PROJECT-ROOT first, then in module roots.
 For module roots, if RELATIVE-PATH starts with a module name, strip it
 and look in that module's static dir.
 Returns the resolved pathname, or NIL, as for a RELATIVE-PATH that leads out of
 those directories."
-  (unless (safe-relative-path-p relative-path)
+  (unless (internal:safe-relative-path-p relative-path)
     (return-from locate-in-roots nil))
   ;; 1. Try project-wide static/ directory first
-  (let ((project-file (file-under relative-path project-root)))
+  (let ((project-file (internal:file-under relative-path project-root)))
     (when (and (uiop:file-exists-p project-file)
                (not (uiop:directory-pathname-p project-file)))
       (return-from locate-in-roots project-file)))
@@ -265,7 +249,7 @@ those directories."
              (rest (subseq relative-path (1+ slash-pos)))
              (entry (assoc prefix module-roots :test #'string=)))
         (when entry
-          (let ((file (file-under rest (cdr entry))))
+          (let ((file (internal:file-under rest (cdr entry))))
             (when (and (uiop:file-exists-p file)
                        (not (uiop:directory-pathname-p file)))
               file)))))))

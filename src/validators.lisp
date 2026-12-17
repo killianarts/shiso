@@ -14,6 +14,7 @@
    #:check-value-type
    #:check-column-length
    #:check-bounds
+   #:register-bounds
    ;; Built-in validators
    #:not-blank
    #:max-length
@@ -203,11 +204,23 @@ LENGTH, the size of the column. A NIL LENGTH is unlimited."
   "True when the number LOW is not over HIGH, reading floats as written."
   (not (> (internal:exact-number low) (internal:exact-number high))))
 
+(defvar *bounds*
+  (list (list '(min-length) '(max-length :max-length))
+        (list '(min-value) '(max-value)))
+  "Each element is (MINIMUMS MAXIMUMS): the names of validators that set a
+lower limit, and of those that set an upper limit on the same thing.")
+
+(defun register-bounds (minimums maximums)
+  "Have CHECK-BOUNDS compare the validators named in MINIMUMS with those named
+in MAXIMUMS, as it does MIN-LENGTH and MAX-LENGTH. For validators defined after
+this file loads, such as the file size limits."
+  (pushnew (list minimums maximums) *bounds* :test #'equal)
+  (list minimums maximums))
+
 (defun check-bounds (place validators)
   "Signal VALIDATOR-CONTRADICTION when a minimum in VALIDATORS is over a
 maximum."
-  (loop for (minimums maximums) in '(((min-length) (max-length :max-length))
-                                     ((min-value) (max-value)))
+  (loop for (minimums maximums) in *bounds*
         for low = (strictest validators minimums #'>)
         for high = (strictest validators maximums #'<)
         when (and low high (not (within-p (second low) (second high))))

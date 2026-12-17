@@ -19,6 +19,8 @@
    #:changeset-model-name
    #:find-changeset-field
    #:submitted-value
+   #:stored-file-key
+   #:clear-requested-p
    ;; Validation
    #:validate-changeset
    #:changeset-validp
@@ -302,6 +304,38 @@ SAVE-CHANGESET saves only the changeset's own model fields."
 ;;; ----------------------------------------------------------------------
 ;;; Validation.
 
+(defun stored-file-key (changeset field)
+  "The storage key that the record being edited holds for the :FILE FIELD, or
+NIL."
+  (let ((instance (changeset-instance changeset))
+        (slot (fields:changeset-field-model-slot field)))
+    (when (and instance slot (slot-boundp instance slot))
+      (let ((key (slot-value instance slot)))
+        (and (stringp key) (plusp (length key)) key)))))
+
+(defun clear-requested-p (changeset field)
+  "True when the form asks to remove the file of FIELD: its NAME-clear
+checkbox is ticked."
+  (let ((value (cdr (assoc (format nil "~A-clear" (symbol-name (fields:changeset-field-name field)))
+                           (changeset-data changeset)
+                           :test #'string-equal))))
+    (and (stringp value)
+         (not (member value '("" "false" "0" "off" "no") :test #'string-equal))
+         t)))
+
+(defun settle-blank-file (changeset field name)
+  "For a :FILE FIELD that got no new file, decide what the form means. Return
+true when that is settled: the stored file stays, or it is cleared. Return NIL
+for the ordinary rules of a blank field, which reject it when it is required.
+
+A cleared file is the cleaned value :CLEAR. A required field is never cleared:
+a form cannot take away the file it needs."
+  (cond ((clear-requested-p changeset field)
+         (unless (fields:changeset-field-requiredp field)
+           (setf (cleaned-value changeset name) :clear)
+           t))
+        ((stored-file-key changeset field) t)))
+
 (defun validate-field (changeset field)
   "Cast and check one field, filing its value or its errors."
   (let ((name (symbol-name (fields:changeset-field-name field))))
@@ -309,6 +343,10 @@ SAVE-CHANGESET saves only the changeset's own model fields."
       (fields:invalid-value-error (e)
         (add-error changeset field (fields:invalid-value-message e)))
       (:no-error (value)
+        (when (and (eq (fields:changeset-field-type field) :file)
+                   (fields:blank-value-p value)
+                   (settle-blank-file changeset field name))
+          (return-from validate-field))
         (let ((errors (cond
                         ((not (fields:blank-value-p value))
                          (val:run-validators (fields:field-validator-list field)

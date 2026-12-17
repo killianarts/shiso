@@ -50,6 +50,12 @@
                :almighty-email
                :almighty-smtp
                :bordeaux-threads
+               ;; Uploads: text decoding (off SBCL) and MIME types for
+               ;; served files
+               :babel
+               :trivial-mimes
+               :trivial-rfc-1123
+               :quri
                ;; The email queue's database. dbd-sqlite3 also needs it, and
                ;; cl-dbi loads that only when a program first connects.
                :sqlite
@@ -95,6 +101,16 @@
                                (:file "routes")))
                  ;; Validators (no dependencies on models)
                  (:file "validators")
+                 ;; File uploads: before models, whose :file field type and
+                 ;; the changesets' :file fields use UPLOADED-FILE.
+                 (:module "uploads" :serial t
+                  :components ((:file "upload")
+                               (:file "middleware")
+                               (:file "validators")
+                               (:file "storage")
+                               (:file "serve")
+                               (:file "routes")
+                               (:file "package")))
                  ;; CLI / scaffolding
                  (:module "cli" :serial t
                   :components ((:file "render")
@@ -164,6 +180,7 @@
                  (:file "i18n")
                  (:file "sitemaps")
                  (:file "validators")
+                 (:file "uploads")
                  (:file "changesets")
                  (:file "admin")
                  (:file "auth")
@@ -182,6 +199,7 @@
                                    :shiso/t/i18n
                                    :shiso/t/sitemaps
                                    :shiso/t/validators
+                                   :shiso/t/uploads
                                    :shiso/t/changesets
                                    :shiso/t/admin
                                    :shiso/t/auth

@@ -74,7 +74,7 @@ mistakes:
 =define-model= checks a model when it loads. A changeset checks its fields
 on each =cast=, as [[file:changesets.org][Reference: changesets]] describes.
 
-The type check covers the text, email, integer, decimal, boolean, date and
+The type check covers the text, email, integer, decimal, boolean, date, file and
 datetime types. It skips choice fields, column types that Shiso doesn't know, and
 types of your own. A model also skips it for a widget of your own.
 
@@ -153,6 +153,13 @@ A basic format check, not RFC 5322. It catches typing mistakes.
 
 Asserts =VALUE= is =member= of =CHOICES= (under =equal=). Changesets
 apply it to fields that have =:choices=.
+
+** File validators
+
+=max-file-size=, =min-file-size=, =allowed-extensions=,
+=allowed-content-types= and =valid-image= check an uploaded file. They
+are described in [[file:uploads.org][Reference: uploads]]. The two size validators are a pair
+in the contradiction checks, as =min-length= and =max-length= are.
 
 * =define-validator=  /macro/
 

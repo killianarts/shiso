@@ -9,6 +9,7 @@
                     (#:settei #:almighty-settei)
                     (#:database #:shiso/database)
                     (#:mail #:shiso/mail)
+                    (#:uploads #:shiso/uploads)
                     (#:mail-queue #:shiso/mail-queue))
   (:export
    #:*server-connection*
@@ -34,15 +35,18 @@ non-local exit rolls back. A transaction opened inside a controller becomes
 a savepoint. Innermost, inside CSRF, so rejected requests open none.
 
 Email the request sends goes once the transaction commits, and not at all if
-it rolls back."
+it rolls back. Files the request stores are deleted if it rolls back, and files
+it deletes go once it commits."
   (lambda (env)
     (if (and *atomic-requests*
              mito:*connection*
              (member (getf env :request-method) '(:post :put :patch :delete)))
         (mail:call-with-mail-after-commit
          (lambda ()
-           (dbi:with-transaction mito:*connection*
-             (funcall app env))))
+           (uploads:call-with-upload-transaction
+            (lambda ()
+              (dbi:with-transaction mito:*connection*
+                (funcall app env))))))
         (funcall app env))))
 
 (defun render-error-page-in-request (env thunk)
@@ -101,7 +105,8 @@ check: without a session, a forged request carries no login."
                                  (routing:application-sessionless-prefixes inner-app)))
   "Wrap INNER-APP with the standard shiso middleware stack, outermost first:
 request timing (Server-Timing and the access log), HTTP errors (so it also
-catches errors raised inside session/CSRF handling), session (DB-backed via
+catches errors raised inside session/CSRF handling), uploads (the size limit,
+and multipart bodies read in pieces, before CSRF needs them), session (DB-backed via
 Mito's connection), locale, CSRF protection, then the request transaction.
 The session middleware must precede CSRF so that the CSRF middleware can
 find the session in env.
@@ -112,7 +117,8 @@ nothing sends no cookie, so a shared cache such as a CDN can keep it.
 Requests under /static/ and SESSIONLESS-PREFIXES get no session at all."
   (timing:wrap-request-timing
    (errors:wrap-http-errors
-    (wrap-sessions inner-app sessionless-prefixes))))
+    (uploads:wrap-uploads
+     (wrap-sessions inner-app sessionless-prefixes)))))
 
 (defun ensure-woo-status-lines ()
   "Woo writes status lines from a table that lacks some statuses (428, 429,

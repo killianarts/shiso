@@ -177,6 +177,27 @@ table.admin-table { width: 100%; border-collapse: collapse; }
                                  (option :value (getf choice :value)
                                    :selected (getf choice :selectedp)
                                    (getf choice :label)))))))
+      ;; A file control is never prefilled. The page shows the stored file,
+      ;; and an optional one may be removed.
+      (:file
+       (let ((key (getf field :current-value))
+             (url (getf field :current-url))
+             (clear-name (getf field :clear-name)))
+         (ah:</>
+          (div :class "file-control"
+            (when key
+              (ah:</> (p :class "file-current"
+                        (i18n:translate "admin-file-current" :default "Current file:")
+                        " "
+                        (if url
+                            (ah:</> (a :href url key))
+                            key))))
+            (when clear-name
+              (ah:</> (label :class "file-clear" :for clear-name
+                        (input :type "checkbox" :name clear-name :id clear-name
+                          :checked (getf field :clear-checkedp))
+                        (i18n:translate "admin-file-clear" :default "Remove this file"))))
+            (input :type "file" :name name :id name)))))
       ;; A password is never sent back to the page.
       (:password
        (ah:</> (input :type "password" :name name :id name)))
@@ -226,6 +247,8 @@ table.admin-table { width: 100%; border-collapse: collapse; }
   (declare (ignore children))
   (ah:</>
    (form :action action :method "POST"
+     ;; A file field needs a multipart body.
+     :enctype (when (cs:changeset-multipart-p changeset) "multipart/form-data")
      (ac-csrf-input)
      (ac-admin-errors :class "flash-error" :errors (cs:non-field-errors changeset))
      (loop :for field :in (cs:changeset-field-contexts changeset)

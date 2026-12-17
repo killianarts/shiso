@@ -71,11 +71,12 @@ Wrap =INNER-APP= with Shiso's standard middleware stack:
 #+begin_example
 request timing (Server-Timing header, access log)
   └─ HTTP errors (error pages, debug pages)
-       └─ session middleware (DBI-backed via Mito's connection)
-            └─ locale middleware (cookie / Accept-Language → *locale*)
-                 └─ CSRF middleware
-                      └─ request transaction (POST, PUT, PATCH, DELETE)
-                           └─ INNER-APP
+       └─ uploads (request size limit, multipart reader)
+            └─ session middleware (DBI-backed via Mito's connection)
+                 └─ locale middleware (cookie / Accept-Language → *locale*)
+                      └─ CSRF middleware
+                           └─ request transaction (POST, PUT, PATCH, DELETE)
+                                └─ INNER-APP
 #+end_example
 
 Requests under =/static/= and under mounts with =:sessions nil= skip the
@@ -114,6 +115,13 @@ than =/= ending in =/=.
 
 One wrapper per mounted module. See [[file:routing.org][reference: routing]].
 
+** Uploads middleware (installed by =wrap-app=)
+
+=shiso/uploads:wrap-uploads= refuses a request over
+=:uploads/max-request-bytes= and reads a multipart body in pieces. It
+runs before the session and CSRF middleware, because the CSRF check
+reads the body parameters. See [[file:uploads.org][Reference: uploads]].
+
 ** Session middleware (installed by =wrap-app=)
 
 Lack's =lack/middleware/session/store/dbi= store. Sessions are
@@ -126,7 +134,15 @@ Lack's =lack/middleware/csrf=. Rejects POST/PUT/DELETE/PATCH
 requests that don't include a valid =_csrf_token= (in body or
 =X-CSRF-Token= header). Safe methods (GET/HEAD/OPTIONS) bypass.
 
+** Request transaction (installed by =wrap-app=)
+
+An unsafe request runs in a database transaction. It also runs inside
+the rules for email and files: Shiso sends the email and deletes the
+replaced files after a commit. After a rollback, Shiso discards the email
+and deletes the files the request stored.
+
 * See also
 
 - [[file:auth.org][Reference: auth]] — session store factory, CSRF token API.
+- [[file:uploads.org][Reference: uploads]] — the size limit, the multipart reader and storage.
 - [[../explanation/request-lifecycle.org][Explanation: the request lifecycle]]
