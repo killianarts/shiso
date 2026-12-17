@@ -348,10 +348,13 @@ and record LOGICAL-KEY → hashed-relative in MANIFEST-TABLE."
              (let* ((name (file-namestring file))
                     (target-file (merge-pathnames name dest-dir))
                     (key (rel-key file base)))
-               (copy-one-static-file file target-file
-                                     :hash hash
-                                     :manifest-table manifest-table
-                                     :logical-key key))))
+               ;; macOS's Finder leaves .DS_Store files in folders it opens.
+               ;; They are not the site's, so they are not published.
+               (unless (string= name ".DS_Store")
+                 (copy-one-static-file file target-file
+                                       :hash hash
+                                       :manifest-table manifest-table
+                                       :logical-key key)))))
     (ensure-directories-exist dest)
     (dolist (file (uiop:directory-files src-path))
       (process-file file src-path dest))

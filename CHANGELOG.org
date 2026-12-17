@@ -402,6 +402,9 @@ language, and send email from it.
 
 ** Fixed
 
+- =collect-static= no longer copies =.DS_Store= files. They went into
+  the static directory and, with =--hash=, into =staticfiles.json=.
+
 - A multipart upload over 1 MiB left a temporary file behind. Shiso now
   deletes it when the request ends.
 

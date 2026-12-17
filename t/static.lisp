@@ -91,6 +91,26 @@
                       (length (uiop:directory-files
                                (merge-pathnames "home/" target))))))))
 
+(define-test collect-static-skips-ds-store-files ()
+  (with-clean-static-state
+    (with-temp-dir (dir)
+      (let* ((mod-static (merge-pathnames "modstatic/" dir))
+             (target (merge-pathnames "out/" dir)))
+        (write-text (merge-pathnames "bar.css" mod-static) "a{}")
+        (write-text (merge-pathnames ".DS_Store" mod-static) "junk")
+        (write-text (merge-pathnames "img/.DS_Store" mod-static) "junk")
+        (write-text (merge-pathnames "img/logo.png" mod-static) "PNGDATA")
+        (register-test-module :home mod-static)
+        (shiso:collect-static :target target :hash t)
+        (assert-true (uiop:file-exists-p (merge-pathnames "home/bar.css" target)))
+        (assert-true (uiop:file-exists-p (merge-pathnames "home/img/logo.png" target)))
+        (assert-false (uiop:file-exists-p (merge-pathnames "home/.DS_Store" target)))
+        (assert-false (uiop:file-exists-p (merge-pathnames "home/img/.DS_Store" target)))
+        (let ((m (shiso/static::decode-manifest-json
+                  (uiop:read-file-string (merge-pathnames "staticfiles.json" target)))))
+          (assert-equal 2 (hash-table-count m))
+          (assert-false (gethash "home/.DS_Store" m)))))))
+
 (define-test collect-static-with-hash-writes-manifest ()
   (with-clean-static-state
     (with-temp-dir (dir)
