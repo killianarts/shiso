@@ -500,3 +500,151 @@
                                  (:post "/staff/book/1/delete"))
           do (assert-eql 302 (dispatch mounts path :method method) path))
     (assert-eq :fell-through (dispatch mounts "/staff/a/b/c"))))
+;;; ----------------------------------------------------------------------
+;;; define-application's :middleware.
+
+(defvar *trace* '() "What the test middleware and controller saw, newest first.")
+
+(defun trace-middleware (name)
+  "Middleware that records NAME on the way in and on the way out."
+  (lambda (app)
+    (lambda (env)
+      (push (list name :in) *trace*)
+      (prog1 (funcall app env)
+        (push (list name :out) *trace*)))))
+
+(defun add-test-header (app)
+  (lambda (env)
+    (destructuring-bind (status headers body)
+        (funcall app (list* :test-note "from middleware" env))
+      (list status (list* :x-test "yes" headers) body))))
+
+(defun traced-page ()
+  (push :controller *trace*)
+  (shiso:http-response
+   (or (getf (lack/request:request-env shiso:*request*) :test-note) "page")))
+
+(defun middleware-app (&rest entries)
+  "An application with ENTRIES as its :middleware and one module, at \"/staff\"."
+  (eval '(shiso:define-module middleware-pages
+          (:urls (:GET "/" 'traced-page "index"))))
+  (symbol-value
+   (eval `(shiso:define-application middleware-test-app ()
+            (:middleware ,@entries)
+            (:modules ("/staff" middleware-pages))))))
+
+(define-test application-without-middleware-expands-the-same ()
+  (assert-equalp
+   (macroexpand-1 '(shiso:define-application my-app ()
+                    (:modules ("/blog" blog))))
+   (macroexpand-1 '(shiso:define-application my-app ()
+                    (:middleware)
+                    (:modules ("/blog" blog))))))
+
+(define-test middleware-changes-the-env-and-the-response ()
+  (with-fresh-routes
+    (dolist (entry '(#'add-test-header
+                     (lambda (app) (add-test-header app))))
+      (let ((response (funcall (middleware-app entry) (make-test-env "/staff"))))
+        (assert-string= "from middleware" (first (third response)))
+        (assert-string= "yes" (th:response-header response :x-test))))))
+
+(define-test middleware-runs-outermost-first ()
+  (with-fresh-routes
+    (let ((*trace* '()))
+      (funcall (middleware-app '(trace-middleware :one) '(trace-middleware :two))
+               (make-test-env "/staff"))
+      (assert-equal '((:one :in) (:two :in) :controller (:two :out) (:one :out))
+                    (reverse *trace*)))))
+
+(define-test middleware-can-answer-without-the-controller ()
+  (with-fresh-routes
+    (let ((*trace* '())
+          (app (middleware-app '(lambda (app)
+                                 (declare (ignore app))
+                                 (lambda (env)
+                                   (declare (ignore env))
+                                   (list 503 '() (list "closed")))))))
+      (assert-eql 503 (first (funcall app (make-test-env "/staff"))))
+      (assert-false *trace*))))
+
+(defvar *test-middleware* #'add-test-header)
+
+(define-test middleware-entries-can-be-variables-or-nil ()
+  (with-fresh-routes
+    (let ((response (funcall (middleware-app '(when nil #'add-test-header)
+                                             nil
+                                             '*test-middleware*)
+                             (make-test-env "/staff"))))
+      (assert-eql 200 (first response))
+      (assert-string= "yes" (th:response-header response :x-test)))))
+
+(define-test middleware-takes-lack-keywords ()
+  (with-fresh-routes
+    ;; A bare keyword: accesslog prints a line for each request.
+    (let* ((app (middleware-app :accesslog))
+           (output (with-output-to-string (*standard-output*)
+                     (funcall app (make-test-env "/staff")))))
+      (assert-true (search "GET" output)))
+    ;; A keyword with arguments.
+    (let* ((*trace* '())
+           (app (middleware-app '(:accesslog
+                                  :logger (lambda (line) (push line *trace*))))))
+      (funcall app (make-test-env "/staff"))
+      ;; The controller's entry and one log line.
+      (assert-eql 2 (length *trace*))
+      (assert-true (stringp (first *trace*))))))
+
+(define-test middleware-sees-redirects-and-static-files ()
+  (th:with-isolated-registries (:static :modules :routes)
+    (th:with-temp-dir (dir)
+      (th:write-text-file (merge-pathnames "a.txt" dir) "a")
+      (let* ((*trace* '())
+             (app (middleware-app '#'add-test-header '(trace-middleware :seen)))
+             (redirect (funcall app (make-test-env "/staff/"))))
+        (assert-eql 301 (first redirect))
+        (assert-string= "yes" (th:response-header redirect :x-test))
+        (setf (shiso:module-static-root (shiso:get-module :middleware-pages))
+              (namestring dir))
+        (setf *trace* '())
+        (let ((static (funcall app (make-test-env "/static/middleware-pages/a.txt"))))
+          (assert-eql 200 (first static))
+          (assert-string= "yes" (th:response-header static :x-test))
+          (assert-equal '((:seen :in) (:seen :out)) (reverse *trace*)))))))
+
+(define-test middleware-can-abort-with-an-http-error ()
+  (with-fresh-routes
+    (let* ((shiso/errors:*log-client-errors* nil)
+           (app (shiso/errors:wrap-http-errors
+                 (middleware-app
+                  '(lambda (app)
+                    (declare (ignore app))
+                    (lambda (env)
+                      (declare (ignore env))
+                      (shiso:abort-with 429 :message "Slow down"))))))
+           (response (funcall app (make-test-env "/staff"))))
+      (assert-eql 429 (first response))
+      (assert-true (search "Slow down" (th:response-body response))))))
+
+(define-test application-rejects-unknown-options ()
+  (assert-error 'error
+                (macroexpand-1 '(shiso:define-application bad-app ()
+                                 (:middlewares #'identity))))
+  (assert-error 'error
+                (macroexpand-1 '(shiso:define-application bad-app ()
+                                 :middleware))))
+
+(define-test application-rejects-duplicate-options ()
+  (assert-error 'error
+                (macroexpand-1 '(shiso:define-application bad-app ()
+                                 (:middleware #'identity)
+                                 (:middleware #'identity))))
+  (assert-error 'error
+                (macroexpand-1 '(shiso:define-application bad-app ()
+                                 (:modules ("/blog" blog))
+                                 (:modules ("/shop" shop)))))
+  (assert-error 'error
+                (macroexpand-1 '(shiso:define-application bad-app ()
+                                 (:after-database #'identity)
+                                 (:modules)
+                                 (:after-database #'identity)))))

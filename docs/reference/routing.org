@@ -86,21 +86,42 @@ to a =defparameter= holding the resulting Lack app.
 | Option                                  | Meaning                                            |
 |-----------------------------------------+----------------------------------------------------|
 | =(:modules (PREFIX MOD-NAME &key (sessions t))*)= | Module mount table — see [[file:../how-to/mount-a-module-under-a-prefix.org][mount how-to]]. =:sessions nil= serves the mount without sessions. |
+| =(:middleware ENTRY*)=                  | Your own Lack middleware, outermost first — see [[file:../how-to/add-middleware.org][middleware how-to]]. |
+| =(:after-database FUNCTION)=            | Function that =shiso:start= calls once it has connected to the database and made the tables. |
+
+An unknown option, or an option that appears twice, is an error.
+
+Each =ENTRY= is anything =lack:builder= accepts:
+
+- a function of the next application, such as =#'add-headers= or a =lambda=
+- a variable or a form that returns such a function
+- a Lack keyword, such as =:accesslog=
+- a keyword with arguments, such as =(:auth-basic :authenticator #'check-password)=
+
+Shiso skips an entry that returns =nil=. It evaluates each entry once,
+when it evaluates =define-application=. In a built program, that happens
+at build time.
+
+For a keyword entry, add the middleware's system, such as
+=:lack-middleware-accesslog=, to =:depends-on= in your =.asd= file. ASDF
+then loads it before your application, and your build tools can see it.
 
 ** Generated pipeline
 
 The pipeline assembled in order:
 
-1. *Multi-root static middleware* — serves =/static/*= from the
+1. *Your middleware* — the =:middleware= entries, the first one
+   outermost. It also sees static files and redirects.
+2. *Multi-root static middleware* — serves =/static/*= from the
    project's =static/= directory plus every registered module's
    =static/= directory. It finds these directories when a request
    arrives. If the project directory from compile time doesn't exist, it
    serves =static/= under the current directory.
-2. *Trailing-slash normaliser* — 301-redirects any =/foo/= to =/foo=.
-3. *Module mounts* — one wrapper per =(PREFIX MODULE)= pair. Each
+3. *Trailing-slash normaliser* — 301-redirects any =/foo/= to =/foo=.
+4. *Module mounts* — one wrapper per =(PREFIX MODULE)= pair. Each
    checks the prefix, strips it, dispatches to the module, and falls
    through to the next wrapper if the module returns 404.
-4. *404 fallback* — returns =(404 (:content-type "text/html") ("Not
+5. *404 fallback* — returns =(404 (:content-type "text/html") ("Not
    found"))= for any path no module claims.
 
 Evaluating =define-application= also sets each mounted module's

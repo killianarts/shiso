@@ -92,8 +92,8 @@ responding. Pass =:debugp nil= in headless REPLs.
 
 =define-application= produces a Lack-builder pipeline at expansion
 time. Re-evaluating the form replaces the application value but does
-/not/ kill the running server. To pick up a new mount list you have
-to =(myapp:stop-server)= and =(myapp:start-server)= around the edit.
+/not/ kill the running server. To pick up a new mount list or new
+=:middleware= you have to =(myapp:stop-server)= and =(myapp:start-server)= around the edit.
 
 Re-evaluating =define-module=, on the other hand, takes effect
 immediately — the registry is consulted at dispatch time.

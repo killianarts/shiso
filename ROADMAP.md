@@ -34,6 +34,8 @@
 - **Email** -- `shiso:send-mail` with SMTP, console, file and memory
   backends; a queue in its own SQLite file sends in the background and
   retries; the `email-queue` command
+- **Middleware** -- `:middleware` in `define-application` for your own Lack
+  middleware
 
 ## Near-term
 
@@ -42,9 +44,6 @@
 - Fix data pipeline issues (key formats, checkbox parsing, date handling)
 - Admin template rework: responsive layout, sortable tables, row actions, flash messages
 - Wire up unused admin config: filtering, search, pagination, ordering, fieldsets, readonly
-
-### Middleware
-- `:middleware` option in `define-application` for user-supplied Lack middleware
 
 ## Medium-term
 
@@ -60,7 +59,19 @@
 - Still to do: `new-deploy` (stubbed), `shell`
 
 ### File Uploads
-- `file-field` form field, local filesystem storage, upload validation
+- Request upload layer: `uploaded-file` type, `request-file` and
+  `request-files`, request size limit (`413`) before multipart parsing,
+  chunked parsing, and temp-file cleanup
+- Upload validators (`define-validator` on `uploaded-file`):
+  `max-file-size`, `allowed-extensions`, `allowed-content-types`, and
+  magic-byte sniffing, usable in both changesets and standalone endpoints
+- Storage backends (`:local` and `:memory` via `shiso:configure`): safe key
+  generation, atomic writes, transaction-safe cleanup, and safe serving
+  (`file-response` and an optional `shiso-uploads` module)
+- Changeset, model, and admin support: `:type :file` and `:field-type :file`,
+  keep-existing-on-edit and clear support, `multipart/form-data` in admin
+  forms
+- Design plan: `UPLOADS-PLAN.org`
 
 ## Long-term
 

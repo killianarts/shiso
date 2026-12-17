@@ -1,0 +1,145 @@
+#+TITLE: Add middleware
+#+OPTIONS: toc:2 num:nil
+
+Middleware is code that runs around every request. Use it to add a
+response header, turn away a request, or add one of Lack's middlewares.
+
+A middleware is a function. It takes the next application and returns a
+new one. An application is a function that takes the request's =env= and
+returns a response.
+
+* Add a header to responses
+
+1. Define a function that adds a header to a response:
+
+   #+begin_src lisp
+   (defun with-header (response name value)
+     (if (consp response)
+         (destructuring-bind (status headers &rest body) response
+           (list* status (append headers (list name value)) body))
+         response)) ; A streaming response is a function.
+   #+end_src
+
+2. Define the middleware:
+
+   #+begin_src lisp
+   (defun add-frame-options (app)
+     (lambda (env)
+       (with-header (funcall app env) :x-frame-options "DENY")))
+   #+end_src
+
+3. List it in your application:
+
+   #+begin_src lisp
+   (shiso:define-application application ()
+     (:middleware #'add-frame-options)
+     (:modules
+       ("" pages)))
+   #+end_src
+
+4. Restart the server with =shiso:stop= and =shiso:start=.
+
+The first entry in =:middleware= is outermost. It sees the request first
+and the response last.
+
+* Turn away a request
+
+Call =shiso:abort-with= to answer with an HTTP error. Shiso renders your
+error page, or JSON or an HTMX response, as it does for a controller.
+
+#+begin_src lisp
+(defun block-bad-bot (app)
+  (lambda (env)
+    (when (search "BadBot" (gethash "user-agent" (getf env :headers) ""))
+      (shiso:abort-with 403 :message "This client is blocked."))
+    (funcall app env)))
+#+end_src
+
+* Run middleware in production only
+
+Check the environment inside the middleware, on each request:
+
+#+begin_src lisp
+(defun add-hsts (app)
+  (lambda (env)
+    (let ((response (funcall app env)))
+      (if (shiso:production-p)
+          (with-header response :strict-transport-security "max-age=31536000")
+          response))))
+#+end_src
+
+Don't write =(when (shiso:production-p) #'add-hsts)= in =:middleware=.
+Lisp evaluates each entry once, when it evaluates =define-application=.
+For a built program that happens at build time, outside production. The
+binary then has no =add-hsts= at all.
+
+An entry that returns =nil= is skipped. Use =when= for a choice that you
+can make at build time.
+
+* Use a Lack middleware
+
+Name a Lack middleware with a keyword, and put its arguments after it.
+For example, password-protect a preview site:
+
+1. Add the middleware's system to =:depends-on= in your =.asd= file:
+
+   #+begin_src lisp
+   :depends-on (:shiso :lack-middleware-auth-basic)
+   #+end_src
+
+2. Define a function that checks the user name and password:
+
+   #+begin_src lisp
+   (defun check-preview-password (user password)
+     (let ((expected (uiop:getenv "PREVIEW_PASSWORD")))
+       (and expected
+            (plusp (length expected))
+            (string= user "preview")
+            (string= password expected))))
+   #+end_src
+
+   The function rejects every password when =PREVIEW_PASSWORD= is empty
+   or isn't set.
+
+3. Add the entry:
+
+   #+begin_src lisp
+   (:middleware
+     (:auth-basic :authenticator #'check-preview-password))
+   #+end_src
+
+A keyword with no arguments, such as =:accesslog=, needs no parentheses.
+
+* What your middleware sees
+
+- =env= holds the full path in =:path-info=, before any module's prefix
+  is removed.
+- =shiso:*request*= is not set yet. Read =env= instead.
+- =shiso:*locale*= is set, and =(getf env :lack.session)= holds the
+  session. Paths under =/static/= and =:sessions nil= mounts have no
+  session.
+- Static files and trailing-slash redirects pass through your
+  middleware too.
+- A =POST=, =PUT=, =PATCH= or =DELETE= request runs inside a database
+  transaction, including your middleware.
+- A request that fails the CSRF check never reaches your middleware.
+
+* Headers and error responses
+
+An HTTP error leaves your middleware as a Lisp condition, not as a
+returned response. That includes a 404, a 405, =shiso:abort-with= and an
+unexpected error. Code after =(funcall app env)= doesn't run, so those
+responses don't get your headers.
+
+Middleware that only reads the response, such as =:accesslog=, misses
+these requests too. Shiso's own access log records them. See
+[[file:measure-request-time.org][Measure request time]].
+
+If error pages need a header too, set it in the proxy in front of your
+app.
+
+* See also
+
+- [[file:../reference/routing.org][Reference: routing]] — =define-application=
+- [[file:../reference/server.org][Reference: server]] — Shiso's own middleware stack
+- [[file:../explanation/request-lifecycle.org][The request lifecycle]] — where your middleware runs

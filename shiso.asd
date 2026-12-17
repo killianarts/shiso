@@ -151,7 +151,9 @@
 
 (defsystem "shiso/tests"
   ;; almighty-smtp/tests: its fake SMTP server, for the email tests.
-  :depends-on (:shiso :lisp-unit2 :alexandria :almighty-smtp/tests)
+  ;; lack-middleware-accesslog: for the :middleware tests.
+  :depends-on (:shiso :lisp-unit2 :alexandria :almighty-smtp/tests
+               :lack-middleware-accesslog)
   :components ((:module "t"
                 :serial t
                 :components

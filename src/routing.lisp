@@ -517,6 +517,17 @@ Usage:
   (:after-database #'seed-data) is called once SHISO:START has connected to
 the database and made its tables.
 
+  (:middleware #'add-headers (:accesslog :logger #'record-line))
+adds your own Lack middleware. Each entry is anything LACK:BUILDER takes. It
+can be a function of the next app, or a variable or form that returns one. It
+can also be a keyword such as :ACCESSLOG, alone or with arguments. An entry
+that returns NIL is skipped. The first entry is outermost. Your middleware runs
+inside SHISO:START's session, locale and CSRF middleware. It runs before static
+files, the trailing-slash redirect and the modules. The entries are evaluated
+once, when this form is, not on each request.
+
+An unknown option, or an option that appears twice, is an error.
+
 Each entry in :modules is (PREFIX MODULE-NAME &key (SESSIONS T)). The
 prefix string is used directly — \"\" means mount at root, \"/books\" means
 mount at /books. With :SESSIONS NIL, requests under the prefix get no
@@ -528,7 +539,18 @@ Modules are late-bound: the registry is consulted at dispatch time, so
 re-evaluating define-module takes effect immediately.
 Static files are served by a global middleware under /static/ that searches
 the project's static/ directory and per-module static/ directories."
+  (let ((seen '()))
+    (dolist (option options)
+      (unless (and (consp option)
+                   (member (car option) '(:modules :middleware :after-database)))
+        (error "Unknown option ~S in DEFINE-APPLICATION ~A. The options are ~
+:modules, :middleware and :after-database." option name))
+      (when (member (car option) seen)
+        (error "The option ~S appears more than once in DEFINE-APPLICATION ~A."
+               (car option) name))
+      (push (car option) seen)))
   (let* ((app-var (intern (string-upcase (symbol-name name))))
+         (middleware (cdr (assoc :middleware options)))
          (modules (mapcar #'parse-mount (cdr (assoc :modules options))))
          (sessionless (loop for (prefix nil sessions) in modules
                             unless sessions collect prefix))
@@ -554,6 +576,9 @@ the project's static/ directory and per-module static/ directories."
       (defparameter ,app-var
        (let ((app
        (lack:builder
+        ;; The application's own middleware, outermost first: outside
+        ;; everything below, so it also sees static files and redirects.
+        ,@middleware
         ;; Multi-root static middleware: project static/ + module static/ dirs,
         ;; both found when a request arrives.
         (lambda (app)

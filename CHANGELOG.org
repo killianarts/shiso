@@ -60,6 +60,9 @@ language, and send email from it.
   with =:guard= on a route in =shiso:define-module=.
 - *Deployment.* Copy your program to a server and keep each module's
   styles and translations, as declared by =shiso:define-module=.
+- *Middleware.* Add response headers or password protection to your
+  whole site with =:middleware= in =shiso:define-application=, without
+  changing your controllers.
 
 ** Added
 
@@ -264,6 +267,9 @@ language, and send email from it.
 - =text-response=, =json-response=, =xml-response= and
   =html-fragment-response= accept =:headers=.
 - A field type that you define no longer needs to return =:initarg=.
+- =define-application= accepts =(:middleware ENTRY*)= for your own Lack
+  middleware. Each entry is anything =lack:builder= accepts. See the
+  how-to "Add middleware".
 
 ** Fixed
 
@@ -443,6 +449,8 @@ language, and send email from it.
   405. An =OPTIONS= request gets 204 and =Allow=.
 - =define-application= always serves =/static/=, even when it finds no
   =static/= directory at compile time.
+- =define-application= signals an error for an unknown or duplicate
+  option, such as a misspelled =:middleware= or a second =:modules=.
 
 ** Removed
 

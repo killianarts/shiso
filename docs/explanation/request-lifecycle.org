@@ -11,26 +11,34 @@ Reading bottom-up (closest to your code last):
 #+begin_example
 Woo (HTTP I/O)
   │
-  └─ session middleware                (installed by shiso/server:wrap-app)
+  └─ request timing                    (installed by shiso/server:wrap-app)
        │
-       └─ locale middleware            (cookie / Accept-Language → *locale*)
+       └─ HTTP errors                  (installed by shiso/server:wrap-app)
             │
-            └─ CSRF middleware         (installed by shiso/server:wrap-app)
+            └─ session middleware      (installed by shiso/server:wrap-app)
                  │
-                 └─ static-files mw    (installed by shiso/define-application)
+                 └─ locale middleware  (cookie / Accept-Language → *locale*)
                       │
-                      └─ trailing-slash mw (installed by shiso/define-application)
+                      └─ CSRF middleware    (installed by shiso/server:wrap-app)
                            │
-                           └─ mount #1: /admin → shiso-admin
-                           └─ mount #2:   ""   → shiso-auth
-                           └─ mount #3:   ""   → pages
-                           └─ final 404 fallback
+                           └─ request transaction (POST, PUT, PATCH, DELETE)
+                                │
+                                └─ your :middleware   (listed in shiso:define-application)
+                                     │
+                                     └─ static-files mw    (installed by shiso:define-application)
+                                          │
+                                          └─ trailing-slash mw (installed by shiso:define-application)
+                                               │
+                                               └─ mount #1: /admin → shiso-admin
+                                               └─ mount #2:   ""   → shiso-auth
+                                               └─ mount #3:   ""   → pages
+                                               └─ final 404/405 fallback
 #+end_example
 
 The two halves (=wrap-app= vs =define-application=) compose at
 =start= time: =start= passes the application's Lack value through
-=wrap-app=, which installs the session, locale, and CSRF
-middlewares on top.
+=wrap-app=, which installs the timing, error, session, locale, CSRF
+and transaction middlewares on top.
 
 That layering matters. The session middleware runs first because
 the CSRF middleware needs to find the session in env. Locale sits
@@ -38,6 +46,11 @@ between them so =*locale*= is bound before any controller (or
 validator) runs. The static-file middleware runs before the module
 mounts because static assets are higher-traffic than routes and
 shouldn't pay the cost of walking the module list.
+
+Your =:middleware= runs inside HTTP errors, session, locale, CSRF and
+the request transaction. It can read the session and =*locale*=, and it
+sees static files too. Signalled HTTP errors unwind past it to the error
+middleware. See [[file:../how-to/add-middleware.org][Add middleware]].
 
 * A request, step by step
 
@@ -68,33 +81,36 @@ Imagine =GET /polls/3=:
 4. *CSRF middleware*: =GET= is a safe method; it just lets the
    request pass.
 
-5. *Static-files middleware*: the path doesn't start with =/static/=;
+5. *Your =:middleware=*: any entries listed in =define-application= run
+   here, outermost first.
+
+6. *Static-files middleware*: the path doesn't start with =/static/=;
    pass.
 
-6. *Trailing-slash middleware*: =/polls/3= doesn't end with =/=;
+7. *Trailing-slash middleware*: =/polls/3= doesn't end with =/=;
    pass. (If the path were =/polls/3/=, this layer would 301 to
    =/polls/3= — including any query string — and never reach mounts.)
 
-7. *Module mount #1* (=/admin=): prefix doesn't match; pass.
+8. *Module mount #1* (=/admin=): prefix doesn't match; pass.
 
-8. *Module mount #2* (=""=): prefix matches (it always does). Sets
+9. *Module mount #2* (=""=): prefix matches (it always does). Sets
    the =shiso-auth= module's =module-prefix= to =""= and dispatches:
 
    #+begin_src lisp
    (lack/component:call (get-module :shiso-auth) env)
    #+end_src
 
-9. The =shiso-auth= module's mapper has only =/login=, =/logout=,
-   =/signup=. =/polls/3= doesn't match. The module returns a 404
-   /with =handledp= = =NIL=/. The mount sees =handledp= = =NIL=,
-   restores the original =path-info= / =script-name=, and falls through.
+10. The =shiso-auth= module's mapper has only =/login=, =/logout=,
+    =/signup=. =/polls/3= doesn't match. The module returns a 404
+    /with =handledp= = =NIL=/. The mount sees =handledp= = =NIL=,
+    restores the original =path-info= / =script-name=, and falls through.
 
-10. *Module mount #3* (=/polls=): prefix matches. The middleware moves
+11. *Module mount #3* (=/polls=): prefix matches. The middleware moves
     =/polls= into =:script-name= and leaves =:path-info= as =/3=, then
     dispatches to the =polls= module. Guards that need the original URL
     (login =?next==) recombine =script-name= + =path-info=.
 
-11. The polls module's =lack/component:call=:
+12. The polls module's =lack/component:call=:
     - Binds =shiso:*request*= to =(lack/request:make-request env)=.
     - Calls =myway:dispatch= on its mapper with path =/3=. The
       =/:id= route matches; the endpoint function is invoked with
@@ -103,21 +119,21 @@ Imagine =GET /polls/3=:
     - The endpoint's closure calls =(funcall controller params)=
       which becomes =(controllers:detail "3")=.
 
-12. The controller runs, builds an =almighty-html= tree, renders it
+13. The controller runs, builds an =almighty-html= tree, renders it
     to a string via =render-to-string=, and returns
     =(200 (:content-type "text/html; charset=utf-8") ("<!DOCTYPE …"))=.
 
-13. The dispatcher passes the response back up. =res:finalize-response=
+14. The dispatcher passes the response back up. =res:finalize-response=
     is called on the inner =(STATUS HEADERS BODY)= shape (turning it
     into a proper Lack response object).
 
-14. *On the way out*, CSRF middleware finalizes its work (mints a
-    token if the response sets a session). Session middleware
-    writes the (possibly modified) session back to
-    =shiso_session=, sets the cookie, applies =:change-id= /
+15. *On the way out*, your =:middleware= sees the response. CSRF
+    middleware finalizes its work (mints a token if the response sets a
+    session). Session middleware writes the (possibly modified) session
+    back to =shiso_session=, sets the cookie, applies =:change-id= /
     =:expire= flags.
 
-15. *Woo* serialises the response and sends it.
+16. *Woo* serialises the response and sends it.
 
 * The =shiso:*request*= binding
 
