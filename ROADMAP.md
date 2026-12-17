@@ -45,6 +45,14 @@
   list with `:ordering`, `:per-page`, `:search-fields` and `:list-filter`;
   `:readonly` and `:fieldsets` on forms; a responsive layout, Edit and
   Delete actions, and `?notice=` messages
+- **Live Reload** -- in development, `notify-reload` and
+  `ac-live-reload` reload open browser tabs over server-sent events when
+  you recompile; the debug 404 and 500 pages reload too
+- **HTTP Caching & CDN** -- `define-cache-policy` and a `:cache` option
+  on modules, routes and `http-response` set `Cache-Control`,
+  `CDN-Cache-Control` and `Cache-Tag`; static files get cache headers;
+  `purge-cdn` and the `purge-cache` command purge Cloudflare, and
+  `(:purges "tag")` on a model purges when you save
 
 ## Medium-term
 
@@ -62,7 +70,8 @@
 ## Long-term
 
 ### Caching
-- Key-value cache with in-memory and Redis backends
+- Application key-value cache with in-memory and Redis backends (HTTP
+  caching and CDN purging are done; see Completed)
 
 ### Internationalization
 - Parked: locale-aware date display (`shiso:l`)
