@@ -1,6 +1,7 @@
 (defpackage #:shiso/changesets/context
   (:use #:cl)
   (:local-nicknames (#:fields #:shiso/changesets/fields)
+                    (#:models #:shiso/models)
                     (#:changeset #:shiso/changesets/changeset)
                     (#:i18n #:shiso/i18n)
                     (#:internal #:shiso/internal)
@@ -61,13 +62,33 @@ says that someone typed it, so a string stays exactly as it is."
          (fields:invalid-value-error () nil))
        t))
 
+(defun foreign-key-choices (field)
+  "The records that the :FOREIGN-KEY FIELD may point to, as choices of the
+id and the record's label, in id order. There are none without a database."
+  (when mito:*connection*
+    (let ((class (models:model-class (fields:changeset-field-foreign-key field))))
+      (when class
+        (mapcar (lambda (record)
+                  (cons (mito:object-id record) (models:record-label record)))
+                (mito:select-dao class (sxql:order-by :id)))))))
+
+(defun field-choices (field)
+  "The choices that FIELD offers: its own, or the records of its foreign key."
+  (cond ((fields:changeset-field-choices field))
+        ((and (eq (fields:changeset-field-type field) :foreign-key)
+              (fields:changeset-field-foreign-key field))
+         (foreign-key-choices field))))
+
 (defun choice-contexts (field value)
   (mapcar (lambda (choice)
             (let ((string (fields:choice-value-string (car choice))))
               (list :value string
-                    :label (localize nil (cdr choice))
+                    ;; A record's label is data, not a message id.
+                    :label (if (eq (fields:changeset-field-type field) :foreign-key)
+                               (cdr choice)
+                               (localize nil (cdr choice)))
                     :selectedp (string-equal string value))))
-          (fields:changeset-field-choices field)))
+          (field-choices field)))
 
 (defun file-field-context (changeset field)
   "The keys of a field context that only a :FILE field has. A file control

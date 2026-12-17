@@ -385,6 +385,7 @@
                 #:field-editablep
                 #:field-widget
                 #:field-upload-to
+                #:record-label
                 ;; Field types
                 #:*field-types*
                 #:define-field-type
@@ -746,6 +747,7 @@
    #:field-editablep
    #:field-widget
    #:field-upload-to
+   #:record-label
    ;; Field types
    #:*field-types*
    #:define-field-type

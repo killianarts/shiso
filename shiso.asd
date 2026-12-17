@@ -162,6 +162,7 @@
                  ;; Admin
                  (:module "admin" :serial t
                   :components ((:file "registry")
+                               (:file "query")
                                (:file "components")
                                (:file "controllers")
                                (:file "routes")

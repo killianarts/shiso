@@ -31,8 +31,10 @@
          (inner (models:unwrap-col-type col-type))
          (widget (models:field-widget meta))
          (choices (models:field-choices meta))
+         (target (models:field-foreign-key meta))
          (type (cond (choices :choice)
                      ((fields:widget-type widget))
+                     (target :foreign-key)
                      (t (col-type-field-type col-type))))
          (help (models:field-help-text meta)))
     (list :type type
@@ -43,6 +45,7 @@
                                  (not (eq type :file)))
                         (second inner))
           :upload-to (models:field-upload-to meta)
+          :foreign-key (and (eq type :foreign-key) target)
           :choices choices
           :validators (models:field-validators meta)
           :widget widget

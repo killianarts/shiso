@@ -3,6 +3,7 @@
   (:local-nicknames (#:s #:shiso)
                     (#:ah #:almighty-html)
                     (#:models #:polls/models)
+                    (#:forms #:polls/forms)
                     (#:hy #:polls/hypermedia))
   (:export #:index
            #:detail
@@ -13,12 +14,6 @@
 
 (defun render (title body)
   (s:http-response (hy:page title body)))
-
-(defun csrf-token-input ()
-  "Render a hidden CSRF token input for the current request's session."
-  (let ((token (and s:*request* (s:csrf-token-value))))
-    (when token
-      (ah:</> (input :type "hidden" :name "_csrf_token" :value token)))))
 
 ;;; --------------------------------------------------------------------
 ;;; Index — list the latest five questions.
@@ -60,30 +55,37 @@
                         :value cid)
                       (models:choice-text choice)))))))
 
+(defun choice-errors (changeset)
+  "The errors of the choice field of CHANGESET, as a list, or nothing."
+  (when changeset
+    (let ((errors (s:field-errors changeset 'forms::choice)))
+      (when errors
+        (ah:</> (ul :class "error"
+                  (loop :for message :in errors
+                        :collect (ah:</> (li message)))))))))
+
+(defun detail-page (question id-str &optional changeset)
+  "The page of QUESTION and its voting form. CHANGESET, a validated
+VOTE-CHANGESET, brings its errors back to the form."
+  (let ((q-text (models:question-text question)))
+    (render
+     q-text
+     (ah:</>
+      (div
+        (h1 q-text)
+        (choice-errors changeset)
+        (form :class "vote" :method "POST"
+          :action (s:url "polls:vote" :id id-str)
+          (s:ac-csrf-input)
+          (choice-radios question)
+          (button :type "submit" "Vote")))))))
+
 (defun detail (id-str)
   (let* ((id (parse-integer id-str :junk-allowed t))
-         (question (models:find-question id))
-         (error-msg (cdr (assoc "error"
-                                (lack/request:request-query-parameters s:*request*)
-                                :test #'string=))))
-    (cond
-      ((null question)
-       (s:http-response "Question not found." :code 404))
-      (t
-       (let* ((error-block (when error-msg
-                             (ah:</> (p :class "error" error-msg))))
-              (q-text (models:question-text question)))
-         (render
-          q-text
-          (ah:</>
-           (div
-             (h1 q-text)
-             error-block
-             (form :class "vote" :method "POST"
-               :action (s:url "polls:vote" :id id-str)
-               (csrf-token-input)
-               (choice-radios question)
-               (button :type "submit" "Vote"))))))))))
+         (question (models:find-question id)))
+    (if question
+        (detail-page question id-str)
+        (s:http-response "Question not found." :code 404))))
 
 ;;; --------------------------------------------------------------------
 ;;; Results — show the vote tally for a question.
@@ -115,29 +117,32 @@
 
 ;;; --------------------------------------------------------------------
 ;;; Vote — POST handler that increments the chosen choice and redirects
-;;; to the results page.
+;;; to the results page. A vote that names no choice, or a choice of
+;;; another question, shows the question again with an error.
+
+(defun choice-of-question (changeset question)
+  "The choice that the valid CHANGESET names, when it belongs to QUESTION."
+  (let ((choice (mito:find-dao (shiso/models:model-class 'choice)
+                               :id (s:cleaned-value changeset 'forms::choice))))
+    (and choice
+         (eql (models:question-id choice) (mito:object-id question))
+         choice)))
 
 (defun vote (id-str)
   (let* ((id (parse-integer id-str :junk-allowed t))
          (question (models:find-question id)))
-    (cond
-      ((null question)
-       (s:http-response "Question not found." :code 404))
-      (t
-       (let* ((body (s:parse-body-params))
-              (choice-id-str (cdr (assoc :choice body)))
-              (choice-id (and choice-id-str
-                              (parse-integer choice-id-str :junk-allowed t)))
-              (choice (and choice-id
-                           (mito:find-dao (shiso/models:model-class 'choice)
-                                          :id choice-id))))
-         (cond
-           ((null choice)
-            (s:redirect-response
-             (format nil "~A?error=~A"
-                     (s:url "polls:detail" :id id-str)
-                     (quri:url-encode "You didn't select a choice." :encoding :utf-8))))
-           (t
-            (incf (models:votes choice))
-            (mito:save-dao choice)
-            (s:redirect-response (s:url "polls:results" :id id-str)))))))))
+    (if (null question)
+        (s:http-response "Question not found." :code 404)
+        (let* ((changeset (s:cast 'forms:vote-changeset :data (s:request-params)))
+               (choice (and (s:validate-changeset changeset)
+                            (choice-of-question changeset question))))
+          (cond
+            (choice
+             (incf (models:votes choice))
+             (mito:save-dao choice)
+             (s:redirect-response (s:url "polls:results" :id id-str)))
+            (t
+             ;; A valid id of another question's choice is not a valid choice.
+             (when (s:changeset-validp changeset)
+               (s:add-error changeset 'forms::choice "Select a valid choice."))
+             (detail-page question id-str changeset)))))))

@@ -8,6 +8,7 @@
    #:changeset
    #:define-changeset
    #:register-changeset
+   #:changeset-defined-p
    #:cast
    #:make-model-changeset
    ;; State
@@ -71,6 +72,10 @@
                          :specs specs :clean clean))
   name)
 
+(defun changeset-defined-p (name)
+  "True when DEFINE-CHANGESET has defined a changeset called NAME."
+  (and (symbolp name) (nth-value 1 (gethash name *definitions*))))
+
 (defun validator-form (validator)
   "Code that evaluates to the validator designator VALIDATOR describes."
   (cond ((symbolp validator) `',validator)
@@ -130,7 +135,10 @@ symbol needs no quote. A label is evaluated."
 
 Each element of FIELD-SPECS is (field-name . field-options). The options are:
   :type       :string (the default), :text, :email, :integer, :decimal,
-              :boolean, :choice, :date, :datetime, or a type of your own
+              :boolean, :choice, :foreign-key, :date, :datetime, :file, or a
+              type of your own
+  :foreign-key  the model that a :foreign-key field points to, such as
+              \"author\"
   :requiredp  true by default, except for :boolean
   :max-length, :validators, :widget
   :choices    a written-out list, such as (:admin :editor) or

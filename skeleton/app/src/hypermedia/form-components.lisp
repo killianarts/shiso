@@ -9,6 +9,9 @@
 ;;;; The data contract is `shiso:field-context': a plist with
 ;;;;   :name-string :label :help-text :value :checkedp :errors :requiredp
 ;;;;   :widget :choices :max-length
+;;;; A :file field also has :current-value, :current-url, :clear-name and
+;;;; :clear-checkedp. A :foreign-key field is a :select widget whose :choices
+;;;; are the records it can point to, labeled by `shiso:record-label'.
 ;;;; Pass one as the :field prop. Children given to `ac-field' replace
 ;;;; the control while keeping the label and errors:
 ;;;;
@@ -17,6 +20,16 @@
 ;;;;
 ;;;; Every field row carries id="form-row-<name>", so a row is directly
 ;;;; addressable as an htmx swap target for inline validation.
+;;;;
+;;;; A form with a file field must post as multipart/form-data. Ask the
+;;;; changeset, and set the enctype of your own <form>:
+;;;;
+;;;;   (form :method "POST" :action url
+;;;;     :enctype (when (s:changeset-multipart-p changeset)
+;;;;                "multipart/form-data")
+;;;;     (ac-csrf-input)
+;;;;     (ac-fields :changeset changeset)
+;;;;     (button :type "submit" "Save"))
 
 (defpackage #:<% @var application-name %>/hypermedia/form-components
   (:use #:cl)
@@ -60,6 +73,27 @@ already formatted for HTML, and is empty for a password."
                                  (option :value (getf choice :value)
                                    :selected (getf choice :selectedp)
                                    (getf choice :label)))))))
+      ;; A file control is never prefilled. The page shows the stored file,
+      ;; and an optional one may be removed.
+      (:file
+       (let ((key (getf field :current-value))
+             (url (getf field :current-url))
+             (clear-name (getf field :clear-name)))
+         (ah:</>
+          (div :class "file-control"
+            (when key
+              (ah:</> (p :class "file-current"
+                        (s:translate "form-file-current" :default "Current file:")
+                        " "
+                        (if url
+                            (ah:</> (a :href url key))
+                            key))))
+            (when clear-name
+              (ah:</> (label :class "file-clear" :for clear-name
+                        (input :type "checkbox" :name clear-name :id clear-name
+                          :checked (getf field :clear-checkedp))
+                        (s:translate "form-file-clear" :default "Remove this file"))))
+            (input :type "file" :name name :id name)))))
       (t
        (ah:</> (input :type (case widget
                               ((:email :url :number :date :datetime-local

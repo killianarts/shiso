@@ -172,6 +172,35 @@ FK column. The target is a /string/ resolved lazily through
 The target model does not need to be defined before the FK slot is
 declared — resolution is deferred until you actually read it.
 
+A changeset made from the model turns the slot into a =:foreign-key= field.
+It shows a =<select>= of the target's records, and accepts only the id of a
+record that exists. See [[file:changesets.org][Reference: changesets]]. The admin shows the
+slot as the record's label, and offers it as a filter. See
+[[file:admin.org][Reference: admin]].
+
+** Record labels (=record-label=)
+
+=shiso:record-label= is a generic function that names a record for people. A
+foreign-key =<select>= uses it for each option, and the admin uses it
+wherever a record stands for itself.
+
+#+begin_src lisp
+(shiso:record-label RECORD) => string
+#+end_src
+
+The default method returns the value of the first editable text field
+that is not empty. It looks at the fields in the order that you declared
+them. It skips passwords, files, hidden fields, choices and foreign keys.
+When no field qualifies, it returns the model name and id, such as
+="Author #3"=.
+
+Define a method on your model class to choose another label:
+
+#+begin_src lisp
+(defmethod shiso:record-label ((author author))
+  (format nil "~A (~A)" (author-name author) (author-country author)))
+#+end_src
+
 ** Nullable columns
 
 Wrap the field type in =(or … :null)= to make the underlying column
@@ -330,6 +359,7 @@ For a =slot-metadata=:
 | =field-editablep=     | =NIL= = excluded from forms                      |
 | =field-widget=        | Widget keyword override or =NIL=                 |
 | =field-foreign-key=   | Target-model name string, or =NIL=               |
+| =field-upload-to=     | Key prefix of a =:file= field, or =NIL=          |
 
 =field-verbose-name= is the one that auto-derives. Other readers
 return =NIL= when nothing was provided.

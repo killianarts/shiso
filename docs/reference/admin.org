@@ -26,23 +26,175 @@ signals an error.
 
 ** Options
 
-| Option                                | Status   | Effect                                          |
-|---------------------------------------+----------+-------------------------------------------------|
-| =(:list-display FIELD*)=              | working  | Column set in the list view                     |
-| =(:fields FIELD*)=                    | working  | Whitelist of fields on the auto-generated form  |
-| =(:changeset NAME)=                   | working  | Use your own [[file:changesets.org][changeset]] for the forms          |
-| =(:exclude FIELD*)=                   | working  | Hide these from the form                        |
-| =(:per-page N)=                       | planned  | Pagination size                                 |
-| =(:ordering FIELD or -FIELD)=         | planned  | Default sort (=-= prefix = descending)          |
-| =(:list-filter FIELD*)=               | planned  | Filter sidebar                                  |
-| =(:search-fields FIELD*)=             | planned  | =?q=…= search target columns                    |
-| =(:fieldsets ("Group" (FIELD*)) …)=   | planned  | Group fields on the edit form                   |
-| =(:readonly FIELD*)=                  | planned  | Show but don't edit                             |
+| Option                                | Effect                                                      |
+|---------------------------------------+-------------------------------------------------------------|
+| =(:list-display FIELD*)=              | Columns in the list view                                    |
+| =(:fields FIELD*)=                    | Whitelist of fields on the auto-generated form              |
+| =(:changeset NAME)=                   | Use your own [[file:changesets.org][changeset]] for the forms                      |
+| =(:exclude FIELD*)=                   | Hide these from the form                                    |
+| =(:ordering FIELD or -FIELD ...)=     | Default sort. A =-= prefix means descending                 |
+| =(:per-page N)=                       | Rows on each page of the list. The default is 25            |
+| =(:search-fields FIELD*)=             | Text fields that the search box matches                     |
+| =(:list-filter FIELD*)=               | Filters in the list's sidebar                               |
+| =(:readonly FIELD*)=                  | Show these on the form, and never accept them               |
+| =(:fieldsets ("Title" (FIELD*)) ...)= | Group the fields of the form                                |
 
-"Planned" options are accepted by the macro — they store into the
-=admin-config= struct — but nothing reads them yet. Treat them as
-forward-compatible metadata; lean on =:list-display=, =:fields=, and
-=:exclude= for today.
+** Field names
+
+Every field name in an option must name a field of the model. You can
+also name the three columns that Mito adds: =id=, =created-at= and
+=updated-at=. A name that matches neither signals an error when you
+register the model, so a typo shows when you load your code.
+Registration is all or nothing: a model with a wrong option stays
+unregistered.
+
+These rules apply on top:
+
+- =:per-page= takes a positive integer.
+- =:search-fields= takes text fields only, because the search compares
+  text.
+- Each =:fieldsets= entry has the form ="Title" (field ...)=.
+- A name in =:fieldsets= must be a field that the form shows. That is an
+  editable field that =:fields= and =:exclude= leave in, or a =:readonly=
+  field. To show any other field as text, add it to =:readonly=.
+- With =:changeset=, the changeset can add fields of its own. When the
+  changeset is defined at registration, Shiso checks =:fieldsets= against
+  its fields and the =:readonly= fields. Otherwise, Shiso checks when it
+  builds the form.
+
+* The list page
+
+The list page shows one page of rows. A request can change the rows with
+these query parameters.
+
+| Parameter           | Meaning                                              |
+|---------------------+------------------------------------------------------|
+| =o=                 | Sort by a displayed column. A =-= prefix reverses it |
+| =page=              | The page number, starting at 1                       |
+| =q=                 | Search text                                          |
+| =filter-FIELD=      | The value to filter =FIELD= by                       |
+| =notice=            | A notice to show: =created=, =saved= or =deleted=    |
+
+Shiso picks among the columns and values that your model offers. It
+never uses a parameter as a column name, and it ignores a value that it
+does not recognize.
+
+** Ordering
+
+=:ordering= lists the fields to sort by, in order. =(:ordering -pinned title)=
+shows pinned rows first and sorts each group by title. Without
+=:ordering=, rows appear in =id= order.
+
+Each column heading links to a sort by that column. Click it again to
+reverse the sort. An arrow marks the column that sets the order. A
+sort by a column that is not displayed is ignored.
+
+Shiso adds =id= as the last sort, so that pages stay stable when two rows
+tie.
+
+** Pagination
+
+=:per-page= sets the number of rows on a page. The footer shows the number
+of matching rows, and links to the first, previous, next and last pages.
+A page number that is not a number becomes page 1. A page number past
+the end becomes the last page.
+
+** Search
+
+=:search-fields= adds a search box. A row matches when any listed field
+contains the search text. The match ignores case, and treats =%=, =_= and
+=!= as ordinary characters. SQLite ignores the case of ASCII letters only,
+so a search for "edith" does not find "Édith" there.
+
+#+begin_src lisp
+(shiso:define-admin article
+  (:search-fields title body))
+#+end_src
+
+** Filters
+
+=:list-filter= adds a sidebar with one filter for each field. Each filter
+offers =All= and one option for each value:
+
+| Field type            | Options                                             |
+|-----------------------+-----------------------------------------------------|
+| Boolean               | =Yes= and =No=                                      |
+| Field with =:choices= | The declared choices, with their localized labels   |
+| Foreign key           | The records of the target model, by =record-label= |
+| Any other field       | The distinct values in the table, up to 50, not counting blank text |
+
+Filters, search, sort and page combine. Changing the search, a filter or
+the sort returns you to page 1.
+
+* Forms
+
+** Readonly fields
+
+=:readonly= shows a field as text, with its label and value, and never as
+a control. Shiso leaves the field out of the changeset, so a posted value
+cannot change it. A new record shows =—= for the value.
+
+#+begin_src lisp
+(shiso:define-admin article
+  (:readonly id created-at))
+#+end_src
+
+With =:changeset=, a readonly field must be a field that the changeset
+does not accept. If a field is both, Shiso signals an error that tells you
+to remove it from the changeset or from =:readonly=. Shiso checks this
+when you register the model, if the changeset exists by then, and again
+when it builds the form.
+
+A readonly field that the database requires needs a default. The create
+form never sets it. Give the model slot an =:initform=.
+
+** Fieldsets
+
+=:fieldsets= groups the fields of the form under titles.
+
+#+begin_src lisp
+(shiso:define-admin article
+  (:readonly created-at)
+  (:fieldsets ("Content" (title body))
+              ("History" (created-at))))
+#+end_src
+
+Each group renders as a =<fieldset class="admin-fieldset">= with a
+=<legend>=. Name editable and readonly fields in any group. Editable
+and readonly fields that no group names follow the groups, so no field you
+declare disappears from the form.
+
+* Foreign keys
+
+A model field with =:foreign-key= appears as a =<select>= of the target
+model's records. The options use =shiso:record-label=. See
+[[file:models.org][models]] to choose the label. The list page shows the label in the cell.
+The label links to the target's edit page when you also register the target
+model in the admin.
+
+The list page loads the target records of a page in one query for each
+foreign-key column.
+
+* Row actions and notices
+
+Each row has Edit and Delete buttons. The edit page has a Delete button
+too, in its own form after the edit form. Delete asks you to confirm in
+the browser, and posts to =/:model/:id/delete= with the CSRF token.
+
+Deleting a row also deletes the files that its =:file= fields hold. The
+delete answers =404= for a row that does not exist.
+
+After you create, save or delete a row, you return to the list with
+=?notice=created=, =?notice=saved= or =?notice=deleted=. The page shows a
+fixed, localized message for these three values. It ignores any other value,
+and never shows text from the address.
+
+* Layout
+
+Below 768 pixels wide, the sidebar becomes a top bar, and its links fold
+into a menu that needs no JavaScript. Tables scroll sideways inside their
+own container. The sidebar marks the model that you are viewing. On narrow
+screens, the filters sit above the table.
 
 ** Custom changesets
 
@@ -95,7 +247,7 @@ The struct stored per registered model. Public accessors:
 | =admin-exclude=         | List of slot names    |
 | =admin-readonly=        | List of slot names    |
 | =admin-per-page=        | Integer (default 25)  |
-| =admin-ordering=        | A field symbol or list |
+| =admin-ordering=        | List of field symbols; =-field= sorts descending |
 
 * Registry
 

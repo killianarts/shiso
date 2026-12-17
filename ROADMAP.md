@@ -36,14 +36,15 @@
   retries; the `email-queue` command
 - **Middleware** -- `:middleware` in `define-application` for your own Lack
   middleware
-
-## Near-term
-
-### Solidify Forms & Admin
-- End-to-end form testing in a real app (submit, validate, save, edit, error display)
-- Fix data pipeline issues (key formats, checkbox parsing, date handling)
-- Admin template rework: responsive layout, sortable tables, row actions, flash messages
-- Wire up unused admin config: filtering, search, pagination, ordering, fieldsets, readonly
+- **File Uploads** -- `uploaded-file`, `request-file` and a request size
+  limit; upload validators (`max-file-size`, `allowed-extensions`,
+  `allowed-content-types`); `:local` and `:memory` storage with safe
+  keys and cleanup; `:type :file` in changesets and models, and file
+  fields in the admin
+- **Forms & Admin** -- foreign-key fields with `record-label`; an admin
+  list with `:ordering`, `:per-page`, `:search-fields` and `:list-filter`;
+  `:readonly` and `:fieldsets` on forms; a responsive layout, Edit and
+  Delete actions, and `?notice=` messages
 
 ## Medium-term
 
@@ -57,21 +58,6 @@
 - `new-application`, `new-module`, `createsuperuser`, `settings`,
   `migrate` and `collect-static` exist
 - Still to do: `new-deploy` (stubbed), `shell`
-
-### File Uploads
-- Request upload layer: `uploaded-file` type, `request-file` and
-  `request-files`, request size limit (`413`) before multipart parsing,
-  chunked parsing, and temp-file cleanup
-- Upload validators (`define-validator` on `uploaded-file`):
-  `max-file-size`, `allowed-extensions`, `allowed-content-types`, and
-  magic-byte sniffing, usable in both changesets and standalone endpoints
-- Storage backends (`:local` and `:memory` via `shiso:configure`): safe key
-  generation, atomic writes, transaction-safe cleanup, and safe serving
-  (`file-response` and an optional `shiso-uploads` module)
-- Changeset, model, and admin support: `:type :file` and `:field-type :file`,
-  keep-existing-on-edit and clear support, `multipart/form-data` in admin
-  forms
-- Design plan: `UPLOADS-PLAN.org`
 
 ## Long-term
 

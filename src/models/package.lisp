@@ -40,7 +40,8 @@
                 #:field-editablep
                 #:field-widget
                 #:field-foreign-key
-                #:field-upload-to)
+                #:field-upload-to
+                #:record-label)
   (:import-from #:shiso/models/field-types
                 #:*field-types*
                 #:define-field-type
@@ -98,6 +99,8 @@
    #:field-widget
    #:field-foreign-key
    #:field-upload-to
+   ;; Display
+   #:record-label
    ;; Field types
    #:*field-types*
    #:define-field-type

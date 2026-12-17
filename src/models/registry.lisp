@@ -29,7 +29,9 @@
    #:field-widget
    #:field-foreign-key
    #:field-upload-to
-   #:get-model-name))
+   #:get-model-name
+   ;; Display
+   #:record-label))
 
 (in-package #:shiso/models/registry)
 
@@ -184,3 +186,41 @@ with that name is registered."
      "Return the target-model name string for an FK column, or NIL.")
     (field-upload-to meta:slot-metadata-upload-to
      "Return the key prefix of a :file field, or NIL.")))
+
+;;; ----------------------------------------------------------------------
+;;; Display labels.
+
+(defgeneric record-label (object)
+  (:documentation "A short, human-readable name for the model record OBJECT.
+Shiso shows it wherever a record stands for itself: in the options of a
+foreign-key <select>, and in the admin. Define a method on your model class
+to choose another label."))
+
+(defun label-field-p (field)
+  "True when the model FIELD can name a record: a text column that a user
+edits, other than a password, a file, a hidden value or a reference."
+  (and (meta:slot-metadata-editablep field)
+       (not (meta:slot-metadata-foreign-key field))
+       (not (meta:slot-metadata-choices field))
+       (not (member (meta:slot-metadata-widget field) '(:password :file :hidden)))
+       (eq (column-value-type (meta:slot-metadata-col-type field)) 'string)))
+
+(defmethod record-label (object)
+  "The first non-empty text value among the editable text fields of the
+model, else \"Model #id\". An object that is not a registered model's record
+gives its printed form."
+  (let* ((class (class-of object))
+         (name (class-name class))
+         (fields (and name (symbolp name) (model-fields name))))
+    (if (null (resolve-model-name name))
+        (princ-to-string object)
+        (or (loop :for field :in fields
+                  :for slot := (meta:slot-metadata-name field)
+                  :when (and (label-field-p field)
+                             (slot-boundp object slot)
+                             (let ((value (slot-value object slot)))
+                               (and (stringp value)
+                                    (plusp (length (string-trim " " value))))))
+                    :return (slot-value object slot))
+            (format nil "~A #~A" (string-capitalize (symbol-name name))
+                    (or (ignore-errors (mito:object-id object)) "?"))))))

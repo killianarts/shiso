@@ -49,6 +49,10 @@ language, and send email from it.
 - *Forms.* Accept only the input you expect, and tell visitors what to
   fix, while the markup stays yours. Declare a form, or base it on a
   model, with =shiso:define-changeset=.
+- *Admin.* Manage your records in a browser: search, filter, sort and
+  page through them, and follow a foreign key to its record. Register a
+  model with =shiso:define-admin=, and the admin uses the same
+  changesets and uploads as the rest of your site.
 - *Validation.* Write your own checks with =shiso:define-validator=, and
   word each error to suit its form.
 - *Uploads.* Let visitors upload files, such as avatars and PDFs, with
@@ -321,6 +325,46 @@ language, and send email from it.
 - =register-bounds= teaches the contradiction check about a new pair of
   minimum and maximum validators, as it knows =min-length= and
   =max-length=.
+- Foreign-key fields.
+  - A model field with =:foreign-key= becomes a =:foreign-key= changeset
+    field. It renders as a =<select>= of the target's records, and a cast
+    accepts only the id of a record that exists.
+  - =record-label= names a record for people. Define a method on your
+    model class to change the text of an option.
+  - A changeset field accepts =:type :foreign-key= with =:foreign-key
+    "model"=, and =changeset-field-foreign-key= reads the target.
+- Admin list options. Each option that was only stored now works.
+  - =:ordering= takes several fields, such as =(:ordering -pinned title)=.
+    Column headings link to a sort, and click again to reverse it.
+  - =:per-page= pages the list. A page number out of range becomes the
+    nearest page.
+  - =:search-fields= adds a case-insensitive search box. It treats =%=, =_=
+    and =!= as text. SQLite folds the case of ASCII letters only.
+  - =:list-filter= adds a filter for each field: yes or no, the declared
+    choices, the target's records, or the distinct values.
+  - The query parameters are =o=, =page=, =q= and =filter-FIELD=. Shiso
+    ignores a value that it does not recognize.
+- Admin form options.
+  - =:readonly= shows a field as text and never accepts it, even when a
+    request posts a value.
+  - =:fieldsets= groups the fields of a form. Editable fields that no
+    group names follow the groups.
+- Admin pages.
+  - A layout that adapts to a phone: the links fold into a menu that needs
+    no script, and tables scroll sideways.
+  - The list marks the current model, shows an empty state, and shows
+    counts and page links.
+  - Each row has Edit and Delete buttons, and the edit page has Delete too.
+    Deleting a row also deletes the files of its =:file= fields.
+  - Cells show =—= for no value, =Yes= or =No= for a boolean, the label of
+    a choice, and the label of a foreign key. A foreign key links to the
+    target's edit page when you also register it.
+  - =?notice=created=, =saved= and =deleted= show a fixed message after
+    you change a record. Any other value shows nothing.
+  - =shiso/admin/query= builds the list's SQL from the model's metadata.
+    It binds every request value.
+- The generated =form-components.lisp= renders a =:file= field, and
+  explains =changeset-multipart-p=.
 
 ** Fixed
 
@@ -469,6 +513,21 @@ language, and send email from it.
     reload then does nothing.
 37. To reload pages on compile, add =(s:ac-live-reload)= inside =<body>=
     in your page skeleton. Your pages need Datastar.
+38. Load your application and fix each =define-admin= error. Shiso now
+    rejects a field name that the model lacks, in these options:
+    =:list-display=, =:list-filter=, =:search-fields=, =:ordering=,
+    =:readonly= and =:fieldsets=. It also rejects a =:per-page= that is
+    not a positive integer.
+    A =:fieldsets= name must be a field that the form shows.
+39. Remove any =:readonly= field from a =:changeset= that accepts it. Shiso
+    now treats the two as a contradiction.
+40. Replace a =:search-fields= entry that is not text, such as an integer
+    field. The search compares text.
+41. Check each =:readonly= field. It now leaves the form, so the form
+    never sets it. If the database requires the field, give its slot an
+    =:initform=.
+42. If you call =ac-admin-table=, =ac-admin-flash= or =ac-admin-page=
+    yourself, update the calls. See Changed.
 
 ** Changed
 
@@ -535,8 +594,27 @@ language, and send email from it.
 - =define-application= signals an error for an unknown or duplicate
   option, such as a misspelled =:middleware= or a second =:modules=.
 
+- =:ordering= in =define-admin= stores a list. =admin-ordering= returns a
+  list of symbols, and =register-admin= wraps a single symbol.
+- The admin checks every field name in its options when you register the
+  model, and registers nothing when one is wrong.
+- The admin list shows one page of rows, sorted by =id= unless you set
+  =:ordering=. Before, it showed every row in the table's order.
+- The admin's Edit button says =Edit=, not =REBUILD=. The text comes from
+  the message =admin-edit=.
+- A delete in the admin answers 404 for a row that does not exist. After
+  a delete, the admin redirects to the list with =?notice=deleted=. A
+  create and a save redirect with =?notice=created= and =?notice=saved=.
+- =ac-admin-table= takes =:list=, the result of =run-list-query=, and
+  =:model-name=, in place of =:columns= and =:items=. =ac-admin-page= takes
+  =:active= and =:notice=.
+- =ac-admin-form= takes =:readonly= and =:fieldsets=.
+- The admin's sidebar lists the models twice, once for wide screens and
+  once in a menu for narrow ones.
+
 ** Removed
 
+- =ac-admin-flash=. The admin shows notices with =ac-admin-notice=.
 - The =shiso/forms= package and its exports from =shiso=, including the
   field classes, =make-model-form=, =render-form=, =render-field= and
   =render-fields=.

@@ -858,3 +858,182 @@ validators-not-blank = 必須です
     (assert-true (cs:validate-changeset
                   (cs:make-model-changeset 'shiso/auth/user:user
                                            :data '(("email" . "a@b.co")))))))
+
+;;; ----------------------------------------------------------------------
+;;; Foreign keys.
+
+(defmacro with-fk-db (&body body)
+  "Define AUTHOR-RECORD and POST-RECORD, which points at it, with their tables."
+  `(th:with-isolated-registries (:models)
+     (eval '(shiso:define-model author-record
+             ((name :field-type :char :max-length 40)
+              (bio :col-type :text :blankp t :initform ""))))
+     (eval '(shiso:define-model post-record
+             ((title :field-type :char :max-length 40)
+              (author :foreign-key "author-record")
+              (editor :col-type (or :integer :null) :foreign-key "author-record"
+                      :blankp t))))
+     (th:with-memory-db (:tables (author-record post-record))
+       ,@body)))
+
+(defun make-author (name)
+  (mito:create-dao 'author-record :name name))
+
+(defun post-changeset (&rest data)
+  (cs:make-model-changeset 'post-record :data data))
+
+(define-test foreign-key-field-is-a-select-of-records ()
+  (with-fk-db
+    (let* ((ada (make-author "Ada"))
+           (grace (make-author "Grace"))
+           (field (cs:find-changeset-field (post-changeset) 'author)))
+      (assert-eq :foreign-key (cs:changeset-field-type field))
+      (assert-equal "author-record" (cs:changeset-field-foreign-key field))
+      (assert-eq :select (cs:resolve-widget field))
+      (let* ((changeset (cs:make-model-changeset
+                         'post-record
+                         :data `(("author" . ,(princ-to-string (mito:object-id grace))))))
+             (context (cs:field-context changeset 'author))
+             (choices (getf context :choices)))
+        (assert-equal (list (princ-to-string (mito:object-id ada))
+                            (princ-to-string (mito:object-id grace)))
+                      (mapcar (lambda (c) (getf c :value)) choices))
+        (assert-equal '("Ada" "Grace") (mapcar (lambda (c) (getf c :label)) choices))
+        (assert-equal '(nil t) (mapcar (lambda (c) (getf c :selectedp)) choices))))))
+
+(define-test foreign-key-casts-an-existing-id ()
+  (with-fk-db
+    (let* ((ada (make-author "Ada"))
+           (changeset (post-changeset `("title" . "Notes")
+                                      `("author" . ,(format nil " ~D " (mito:object-id ada))))))
+      (assert-true (cs:validate-changeset changeset))
+      (assert-eql (mito:object-id ada) (cs:cleaned-value changeset 'author))
+      (let ((post (cs:save-changeset changeset)))
+        (assert-eql (mito:object-id ada) (slot-value post 'author))))))
+
+(define-test foreign-key-rejects-ids-that-name-no-record ()
+  (with-fk-db
+    (make-author "Ada")
+    (dolist (bad '("999" "0" "-1" "abc" "1.5" "1 2" "99999999999999999999999"))
+      (let ((changeset (post-changeset '("title" . "Notes") `("author" . ,bad))))
+        (assert-false (cs:validate-changeset changeset) bad)
+        (assert-equal '("Select a valid choice.") (cs:field-errors changeset 'author)
+                      bad)))))
+
+(define-test foreign-key-required-and-nullable ()
+  (with-fk-db
+    (let ((ada (make-author "Ada")))
+      (let ((changeset (post-changeset '("title" . "Notes") '("author" . ""))))
+        (assert-false (cs:validate-changeset changeset))
+        (assert-equal '("This field is required.") (cs:field-errors changeset 'author)))
+      ;; EDITOR is nullable and blank-able.
+      (let ((changeset (post-changeset '("title" . "Notes")
+                                       `("author" . ,(princ-to-string (mito:object-id ada)))
+                                       '("editor" . ""))))
+        (assert-true (cs:validate-changeset changeset))
+        (assert-false (slot-value (cs:save-changeset changeset) 'editor)))
+      (let ((changeset (post-changeset '("title" . "Notes")
+                                       `("author" . ,(princ-to-string (mito:object-id ada)))
+                                       '("editor" . "999"))))
+        (assert-false (cs:validate-changeset changeset))
+        (assert-equal '("Select a valid choice.") (cs:field-errors changeset 'editor))))))
+
+(define-test foreign-key-edit-form-preselects-the-record ()
+  (with-fk-db
+    (make-author "Ada")
+    (let* ((grace (make-author "Grace"))
+           (post (mito:create-dao 'post-record :title "Notes"
+                                               :author (mito:object-id grace)))
+           (changeset (cs:make-model-changeset 'post-record :instance post))
+           (choices (getf (cs:field-context changeset 'author) :choices)))
+      (assert-equal '(nil t) (mapcar (lambda (c) (getf c :selectedp)) choices)))))
+
+(define-test record-label-defaults-to-the-first-text-field ()
+  (with-fk-db
+    (let ((ada (make-author "Ada")))
+      (assert-equal "Ada" (models:record-label ada))
+      (setf (slot-value ada 'name) "")
+      (assert-equal (format nil "Author-Record #~D" (mito:object-id ada))
+                    (models:record-label ada))
+      (assert-equal "Ada" (shiso:record-label (make-instance 'author-record :name "Ada"))))))
+
+(define-test record-label-can-be-overridden ()
+  (with-fk-db
+    (eval '(defmethod models:record-label ((post post-record))
+            (format nil "Post: ~A" (slot-value post 'title))))
+    (unwind-protect
+         (let ((ada (make-author "Ada")))
+           (mito:create-dao 'post-record :title "Notes" :author (mito:object-id ada))
+           (let ((choices (getf (cs:field-context
+                                 (cs:make-model-changeset 'post-record)
+                                 'editor)
+                                :choices)))
+             ;; EDITOR points at authors, which keep their default label.
+             (assert-equal '("Ada") (mapcar (lambda (c) (getf c :label)) choices)))
+           (assert-equal "Post: Notes"
+                         (models:record-label (first (mito:select-dao 'post-record)))))
+      (remove-method #'models:record-label
+                     (find-method #'models:record-label '() (list (find-class 'post-record)))))))
+
+(define-test foreign-key-without-a-database-has-no-choices ()
+  (th:with-isolated-registries (:models)
+    (eval '(shiso:define-model author-record ((name :field-type :char :max-length 40))))
+    (eval '(shiso:define-model post-record
+            ((author :foreign-key "author-record"))))
+    (let ((mito:*connection* nil))
+      (assert-equal nil (getf (cs:field-context (cs:make-model-changeset 'post-record)
+                                                'author)
+                              :choices)))))
+
+(define-test explicit-choices-replace-the-foreign-key-records ()
+  (with-fk-db
+    (make-author "Ada")
+    (eval '(shiso:define-changeset pick-post-changeset
+            ((author :choices ((1 . "One") (2 . "Two"))))
+            (:model post-record :fields (author))))
+    (let* ((changeset (cs:cast 'pick-post-changeset))
+           (field (cs:find-changeset-field changeset 'author)))
+      (assert-eq :choice (cs:changeset-field-type field))
+      (assert-equal '("One" "Two")
+                    (mapcar (lambda (c) (getf c :label))
+                            (getf (cs:field-context changeset 'author) :choices))))))
+
+;;; A foreign key to a model whose key is text.
+
+(defmacro with-string-key-target (&body body)
+  "Register TAG-RECORD, whose primary key is text, and define a changeset base
+over it. DEFINE-MODEL makes integer keys, so the class is written by hand."
+  `(th:with-isolated-registries (:models)
+     (eval '(defclass tag-record ()
+             ((id :col-type (:varchar 20) :primary-key t :initarg :id :accessor tag-id))
+             (:metaclass mito:dao-table-class)))
+     (shiso/models:register-model 'tag-record (find-class 'tag-record) '())
+     ,@body))
+
+(define-test foreign-key-to-a-string-key-takes-string-validators ()
+  (with-string-key-target
+    (assert-eq 'string
+               (shiso/changesets/fields::field-value-type
+                (cs::make-changeset-field 'tag :type :foreign-key :foreign-key "tag-record")))
+    ;; Text validators fit a text key; number validators do not.
+    (assert-accepted ((tag :type :foreign-key :foreign-key "tag-record"
+                           :validators ((shiso:min-length 2) (shiso:max-length 20)))))
+    (assert-contradiction ((tag :type :foreign-key :foreign-key "tag-record"
+                                :validators ((shiso:min-value 1)))))))
+
+(define-test foreign-key-to-an-integer-key-still-takes-number-validators ()
+  (with-fk-db
+    (assert-accepted ((author :type :foreign-key :foreign-key "author-record"
+                              :validators ((shiso:min-value 1)))))
+    (assert-contradiction ((author :type :foreign-key :foreign-key "author-record"
+                                   :validators ((shiso:min-length 2)))))))
+
+(define-test foreign-key-to-an-unknown-model-guesses-no-type ()
+  (th:with-isolated-registries (:models)
+    (assert-false (shiso/changesets/fields::field-value-type
+                   (cs::make-changeset-field 'tag :type :foreign-key
+                                                  :foreign-key "not-defined-yet")))
+    (assert-accepted ((tag :type :foreign-key :foreign-key "not-defined-yet"
+                           :validators ((shiso:min-length 2)))))
+    (assert-accepted ((tag :type :foreign-key :foreign-key "not-defined-yet"
+                           :validators ((shiso:min-value 1)))))))

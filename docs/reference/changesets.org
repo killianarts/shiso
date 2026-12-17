@@ -35,7 +35,7 @@ It renders no HTML: you write the markup, using plain data from
 
 ** Field options
 
-| =:type=                 | =:string= (default), =:text=, =:email=, =:integer=, =:decimal=, =:boolean=, =:choice=, =:date=, =:datetime=, =:file= |
+| =:type=                 | =:string= (default), =:text=, =:email=, =:integer=, =:decimal=, =:boolean=, =:choice=, =:foreign-key=, =:date=, =:datetime=, =:file= |
 | =:requiredp=            | =T= by default, except for =:boolean=                              |
 | =:max-length=           | Longest allowed text                                               |
 | =:choices=              | List of values or =(value . "Label")= pairs; sets the type to =:choice= |
@@ -45,6 +45,7 @@ It renders no HTML: you write the markup, using plain data from
 | =:help-text=, =:help-id= | Help text, and its optional message ID                            |
 | =:default=, =:initial=  | Value shown before anything is submitted                           |
 | =:virtual=              | =T= to never save the field to the model                           |
+| =:foreign-key=          | The model that a =:foreign-key= field points to, such as ="author"= |
 | =:upload-to=            | Key prefix for a =:file= field, such as ="avatars"=               |
 | =:storage=              | Storage backend of a =:file= field. The default is the current one |
 
@@ -93,6 +94,35 @@ model's one.
 Shiso signals an error when =:fields= or =:exclude= names a field that
 the model lacks. A typo therefore cannot expose a field you meant to
 exclude.
+
+** Foreign keys
+
+A =:foreign-key= field holds the id of a record of another model. Name
+the model with =:foreign-key=.
+
+#+begin_src lisp
+(shiso:define-changeset vote-form
+    ((choice :type :foreign-key :foreign-key "choice")))
+#+end_src
+
+A model-backed changeset makes this field for you from any model slot
+that has =:foreign-key=. You do not repeat the option.
+
+The field renders as a =<select>= with one option for each record of the
+target, in id order. Each option shows =shiso:record-label=. The options
+need a database connection, and the field has none without one.
+
+Casting reads the submitted id as an integer, or as text when the target's
+primary key is text. Shiso then looks the record up. Shiso rejects any id
+without a record, and any text that is not an id, with "Select a valid
+choice."
+
+A field with =:choices= keeps those choices and does not read the target's
+records. A nullable column makes the field optional.
+
+A field whose target model is not defined yet has no known key type. Shiso
+then skips the check of its validator types, so a validator for text or for
+numbers does not signal a contradiction.
 
 ** Cross-field checks
 
@@ -179,6 +209,7 @@ not check the model's own validators again when you change a field's
 | =:decimal=   | Digits with an optional sign and decimal point           | Exact rational        |
 | =:boolean=   | Anything; ="false"=, ="0"=, ="off"= and ="no"= are false | =T= or =NIL=          |
 | =:choice=    | A declared choice; never interns the text                | The declared value    |
+| =:foreign-key= | The id of a record of the target model that exists    | The id                |
 | =:date=      | =YYYY-MM-DD=                                             | =local-time:timestamp= |
 | =:datetime=  | A date, with an optional time and offset                 | =local-time:timestamp= |
 | =:file=      | An =uploaded-file=, or a file part of a request          | =uploaded-file=       |

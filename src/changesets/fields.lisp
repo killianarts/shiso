@@ -1,6 +1,7 @@
 (defpackage #:shiso/changesets/fields
   (:use #:cl)
   (:local-nicknames (#:val #:shiso/validators)
+                    (#:models #:shiso/models)
                     (#:i18n #:shiso/i18n)
                     (#:internal #:shiso/internal))
   (:export
@@ -22,6 +23,7 @@
    #:changeset-field-nullablep
    #:changeset-field-upload-to
    #:changeset-field-storage
+   #:changeset-field-foreign-key
    ;; Coercion
    #:cast-value
    #:cast-field-value
@@ -65,7 +67,9 @@
    ;; The key prefix of a :FILE field, such as "avatars/".
    (upload-to  :initarg :upload-to  :reader changeset-field-upload-to  :initform nil)
    ;; The storage backend of a :FILE field, or NIL for the current one.
-   (storage    :initarg :storage    :reader changeset-field-storage    :initform nil)))
+   (storage    :initarg :storage    :reader changeset-field-storage    :initform nil)
+   ;; The model that a :FOREIGN-KEY field points to: a name, or NIL.
+   (foreign-key :initarg :foreign-key :reader changeset-field-foreign-key :initform nil)))
 
 (defun normalize-choices (choices)
   "Return CHOICES as an alist of (value . label).
@@ -136,6 +140,7 @@ Pair it with a CAST-FIELD-VALUE method when TYPE is your own."))
         (:boolean  :checkbox)
         (:integer  :number)
         (:choice   :select)
+        (:foreign-key :select)
         (:date     :date)
         (:datetime :datetime-local)
         (:file     :file)
@@ -255,6 +260,39 @@ CAST-FIELD-VALUE method for it." type (changeset-field-name field)))
     (if choice
         (car choice)
         (reject-as "validators-invalid-choice" "Select a valid choice."))))
+
+;;; A foreign key is the id of a record of another model. The field accepts
+;;; only an id that names a record that exists, so that a form cannot point
+;;; at a row that is not there.
+
+(defun reject-choice ()
+  (reject-as "validators-invalid-choice" "Select a valid choice."))
+
+(defun target-class (field)
+  "The class of the model that the :FOREIGN-KEY FIELD points to."
+  (let ((target (changeset-field-foreign-key field)))
+    (or (and target (models:model-class target))
+        (error "The field ~A has no foreign key target. Name a model with ~
+:FOREIGN-KEY." (changeset-field-name field)))))
+
+(defun string-key-p (class)
+  "True when the primary key of the model CLASS holds text, not an integer."
+  (let ((slot (find "ID" (mito.class:table-column-slots class)
+                    :key (lambda (slot) (symbol-name (c2mop:slot-definition-name slot)))
+                    :test #'string=)))
+    (and slot
+         (eq (models:column-value-type (mito.class:table-column-type slot))
+             'string))))
+
+(defmethod cast-field-value ((type (eql :foreign-key)) raw field)
+  (let* ((class (target-class field))
+         (key (if (string-key-p class)
+                  (if (stringp raw) (trim raw) (reject-choice))
+                  (handler-case (cast-field-value :integer raw field)
+                    (invalid-value-error () (reject-choice))))))
+    (if (mito:find-dao class :id key)
+        key
+        (reject-choice))))
 
 (defparameter *decimal-scanner*
   (cl-ppcre:create-scanner "^[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)\\z"))
@@ -403,12 +441,22 @@ Required fields need none: validation reports a blank one itself."
                (list 'val:one-of (mapcar #'car (changeset-field-choices field))))))
     (append (nreverse implied) declared)))
 
+(defun foreign-key-value-type (field)
+  "The Lisp type of the keys of the model that the :FOREIGN-KEY FIELD points to:
+STRING or INTEGER. It is NIL when the model is not known yet, because a
+guess could contradict a validator that works."
+  (let* ((target (changeset-field-foreign-key field))
+         (class (and target (models:model-class target))))
+    (when class
+      (if (string-key-p class) 'string 'integer))))
+
 (defun field-value-type (field)
-  "The Lisp type of FIELD's cast values, or NIL for a choice or a type of
-your own."
+  "The Lisp type of FIELD's cast values, or NIL for a choice, a foreign key to
+an unknown model, or a type of your own."
   (case (changeset-field-type field)
     ((:string :text :email) 'string)
     (:integer 'integer)
+    (:foreign-key (foreign-key-value-type field))
     (:decimal 'rational)
     (:boolean 'boolean)
     (:file 'shiso/uploads/upload:uploaded-file)

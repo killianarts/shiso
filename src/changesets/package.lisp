@@ -17,6 +17,7 @@
                 #:changeset-field-default
                 #:changeset-field-model-slot
                 #:changeset-field-upload-to
+                #:changeset-field-foreign-key
                 #:cast-field-value
                 #:invalid-value
                 #:invalid-value-error
@@ -28,6 +29,7 @@
   (:import-from #:shiso/changesets/changeset
                 #:changeset
                 #:define-changeset
+                #:changeset-defined-p
                 #:cast
                 #:make-model-changeset
                 #:changeset-fields
@@ -55,6 +57,7 @@
    ;; Definition and construction
    #:changeset
    #:define-changeset
+   #:changeset-defined-p
    #:cast
    #:make-model-changeset
    ;; State
@@ -99,6 +102,7 @@
    #:changeset-field-default
    #:changeset-field-model-slot
    #:changeset-field-upload-to
+   #:changeset-field-foreign-key
    ;; Custom field types
    #:cast-field-value
    #:invalid-value

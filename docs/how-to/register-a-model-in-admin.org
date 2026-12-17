@@ -44,22 +44,46 @@ All the options below are keyword forms inside =define-admin=:
 #+begin_src lisp
 (shiso/admin:define-admin article
   (:list-display title pub-date author)        ; columns in the list view
-  (:list-filter status author)                  ; filter sidebar (planned)
-  (:search-fields title body)                   ; fields searched by ?q=…
+  (:list-filter status author)                  ; filter sidebar
+  (:search-fields title body)                   ; text fields the search box matches
   (:fieldsets ("Content" (title body))           ; group fields on edit form
               ("Metadata" (status pub-date)))
   (:fields title body status)                    ; only show these on forms
   (:exclude pub-date)                            ; hide these on forms
   (:readonly id created-at)                      ; visible but not editable
   (:per-page 50)                                 ; list pagination size
-  (:ordering -pub-date))                         ; default sort (- = desc)
+  (:ordering -pub-date title))                   ; default sort (- = desc)
 #+end_src
 
-Practical heads-up: not every option is fully wired up yet —
-=list-display= is the only one you'll lean on day-to-day. The rest
-land as the admin matures. =fields= and =exclude= already affect
-the auto-generated form. See [[file:../reference/admin.org][reference: admin]] for what each
-option ships today.
+Every option works. Each field name must name a field of the model, or
+one of =id=, =created-at= and =updated-at=. A wrong name signals an
+error when you load the registration. See [[file:../reference/admin.org][reference: admin]] for the
+details of each option.
+
+* Add search, filters and pages
+
+Add the three list options together to make a long table easy to
+use.
+
+#+begin_src lisp
+(shiso/admin:define-admin article
+  (:list-display title status author pub-date)
+  (:search-fields title body)
+  (:list-filter status author)
+  (:per-page 20))
+#+end_src
+
+The list page shows a search box, a filter sidebar, and links to the
+other pages. Click a column heading to sort by it.
+
+A model field with =:foreign-key= appears in a filter as the list of
+target records. It also appears on the form as a =<select>=. To change
+the text of an option, define a method on =shiso:record-label=:
+
+#+begin_src lisp
+(defmethod shiso:record-label ((author author))
+  (author-display-name author))
+#+end_src
 
 * Use =:editablep nil= on the model for read-only fields
 

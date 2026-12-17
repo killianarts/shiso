@@ -3,21 +3,23 @@
 
 [[file:02-polls-part-1.org][Part 1]] left you with a working index page
 and dead links to =/polls/:id=. This part fills in the
-detail/results/vote flow and shows how Shiso handles forms with
-CSRF.
+detail/results/vote flow. You describe the voting form with a
+changeset, and you protect it with a CSRF token.
 
 By the end you'll be able to:
 
 - Vote on a question and see the count update.
-- Re-render a page with an error message when the user submits a
-  bad form.
-- Generate URLs from named routes (instead of hard-coding paths
-  scattered through your templates).
+- Describe a form with =shiso:define-changeset=, and check what
+  visitors submit.
+- Show an error message on the page when a visitor submits a bad
+  form.
+- Generate URLs from named routes, instead of hard-coding paths in
+  your templates.
 
 * Step 1 — A page layout helper
 
 Part 1 already wrote =hypermedia/components.lisp= with a =page=
-function. Let's extend the stylesheet to cover the new pages:
+function. Extend the stylesheet to cover the new pages:
 
 #+begin_src lisp
 (defparameter *style* "
@@ -36,44 +38,62 @@ button { margin-top: 0.75rem; padding: 0.5rem 1rem; }
 
 Nothing changes about the =page= function itself.
 
-* Step 2 — Render a CSRF token
+* Step 2 — Describe the voting form
 
-POST/PUT/DELETE/PATCH requests must include a valid =_csrf_token=
-hidden input. Shiso installs Lack's CSRF middleware automatically
-when the auth subsystem is loaded — meaning every form you render
-needs the token, or the middleware will reject the submission with
-=400 Bad Request=.
-
-Add a helper to your controllers file:
+A visitor votes by choosing one answer. The form has one field, the
+choice. Describe it with a changeset in =polls/forms.lisp=:
 
 #+begin_src lisp
-(defun csrf-token-input ()
-  "Render a hidden CSRF token input for the current request's session."
-  (let ((token (and s:*request* (s:csrf-token-value))))
-    (when token
-      (ah:</> (input :type "hidden" :name "_csrf_token" :value token)))))
+(defpackage #:polls/forms
+  (:use #:cl)
+  (:local-nicknames (#:s #:shiso))
+  (:export #:vote-changeset))
+
+(in-package #:polls/forms)
+
+(s:define-changeset vote-changeset
+    ((choice :type :foreign-key :foreign-key "choice")))
 #+end_src
 
-Three things to notice:
+A changeset checks the input of a form. It renders no HTML, so the
+markup stays yours. Read [[file:../reference/changesets.org][the changesets reference]] for the full list of
+options.
 
-- =s:*request*= is bound to the current Lack request for the
-  duration of a controller.
-- =s:csrf-token-value= reads the session token (minting one on first
-  use via Lack's CSRF middleware).
-- We render the input only if the token resolves; if you call this
-  outside an active request, you get =nil= back (which renders as
-  nothing), not an error.
+The field has the type =:foreign-key=. It points at the =choice=
+model that Part 1 defined. A missing value gets "This field is
+required." Text that is not a number, or an id with no record, gets
+"Select a valid choice."
 
-Scaffolded apps also get =ac-csrf-input= in
-=src/hypermedia/form-components.lisp= — same idea, stamped into
-your tree.
+The changeset cannot know which question the visitor is voting on.
+You check that in the controller, in Step 6.
 
-There's a how-to that walks through this in more depth:
-[[file:../how-to/render-a-form-with-csrf.org][how-to: render a form with CSRF]].
+* Step 3 — Render a CSRF token
 
-* Step 3 — Implement =detail=
+The CSRF middleware rejects every POST, PUT, PATCH and DELETE
+request that lacks a valid =_csrf_token= hidden input. Shiso
+installs the middleware when the auth subsystem is loaded. A form
+without the token gets =400 Bad Request=.
 
-Add to =polls/controllers=:
+Shiso provides the input as a component. Put =(s:ac-csrf-input)=
+inside every form that changes data:
+
+#+begin_src lisp
+(form :method "POST" :action "/polls/1/vote"
+  (s:ac-csrf-input)
+  ...)
+#+end_src
+
+The component reads the token from the current request. Outside a
+request, it renders nothing and does not signal an error.
+
+The how-to guide goes deeper:
+[[file:../how-to/render-a-form-with-csrf.org][how to render a form with CSRF]].
+
+* Step 4 — Implement =detail=
+
+Add the following to =polls/controllers=. Give the package a nickname
+for the forms package, =(#:forms #:polls/forms)=, and export
+=#:detail=. Do the same for the other controllers that you add next.
 
 #+begin_src lisp
 (defun choice-radios (question)
@@ -86,59 +106,69 @@ Add to =polls/controllers=:
                       (input :type "radio" :name "choice" :value cid)
                       (models:choice-text choice)))))))
 
+(defun choice-errors (changeset)
+  "The errors of the choice field of CHANGESET, as a list, or nothing."
+  (when changeset
+    (let ((errors (s:field-errors changeset 'forms::choice)))
+      (when errors
+        (ah:</> (ul :class "error"
+                  (loop :for message :in errors
+                        :collect (ah:</> (li message)))))))))
+
+(defun detail-page (question id-str &optional changeset)
+  "The page of QUESTION and its voting form. CHANGESET, a validated
+VOTE-CHANGESET, brings its errors back to the form."
+  (let ((q-text (models:question-text question)))
+    (render
+     q-text
+     (ah:</>
+      (div
+        (h1 q-text)
+        (choice-errors changeset)
+        (form :class "vote" :method "POST"
+          :action (s:url "polls:vote" :id id-str)
+          (s:ac-csrf-input)
+          (choice-radios question)
+          (button :type "submit" "Vote")))))))
+
 (defun detail (id-str)
   (let* ((id (parse-integer id-str :junk-allowed t))
-         (question (models:find-question id))
-         (error-msg (cdr (assoc "error"
-                                (lack/request:request-query-parameters s:*request*)
-                                :test #'string=))))
-    (cond
-      ((null question)
-       (s:http-response "Question not found." :code 404))
-      (t
-       (let* ((error-block (when error-msg
-                             (ah:</> (p :class "error" error-msg))))
-              (q-text (models:question-text question)))
-         (render
-          q-text
-          (ah:</>
-           (div
-             (h1 q-text)
-             error-block
-             (form :class "vote" :method "POST"
-                   :action (s:url "polls:vote" :id id-str)
-               (csrf-token-input)
-               (choice-radios question)
-               (button :type "submit" "Vote"))))))))))
+         (question (models:find-question id)))
+    (if question
+        (detail-page question id-str)
+        (s:http-response "Question not found." :code 404))))
 #+end_src
 
-Also export =#:detail= from the package definition at the top of
-the file. (Same for the other controllers we're about to add.)
+The page lives in =detail-page=, not in =detail=. The =vote=
+controller in Step 6 draws the same page again when a vote fails.
+It passes the changeset, so the page shows the errors.
 
-A few patterns worth pointing at:
+Here are the patterns to notice:
 
-- *Path parameters arrive as strings.* The route =:GET "/:id"=
-  passes whatever appears in =:id= to your function as a string;
-  parse it yourself with =parse-integer=. Bad inputs become =NIL=
-  with =:junk-allowed t=, and your =find-question= guard handles
-  that case.
-- *=q-text= is bound before being passed into =</>=*. If you wrote
-  =(h1 (models:question-text question))= directly inside =</>=, the
-  DSL would treat =models:question-text= as an HTML element named
-  =question-text= and try to render it that way. Always bind
-  accessor results to a local before passing them into the DSL.
-- *=(<> …)= is the fragment marker.* The =choice-radios= helper
-  wraps the loop's collected list in =(<> …)= so the surrounding
-  =</>= treats it as a flat fragment rather than a single nested
-  element. The pattern shows up any time a helper returns a list of
-  siblings.
-- *=s:url= generates the URL from a named route.* When you mount the
-  =polls= module under =/polls= and ask for =polls:vote=, the
-  helper returns =/polls/:id/vote= with =:id= substituted from your
-  keyword args. Re-mounting the module at a different prefix updates
-  every URL in your app — no path strings to grep for.
+- *Path parameters arrive as strings.* The route ="/:id"= passes
+  whatever appears in =:id= to your function as a string. Parse it
+  with =parse-integer=. Bad input becomes =NIL= with
+  =:junk-allowed t=, and the =find-question= check handles that case.
+- *Bind =q-text= before you pass it into =</>=.* If you write
+  =(h1 (models:question-text question))= inside =</>=, the DSL reads
+  =models:question-text= as an HTML element named =question-text=.
+  Bind accessor results to a local variable first.
+- *=(<> …)= marks a fragment.* The =choice-radios= helper wraps the
+  collected list in =(<> …)=. The surrounding =</>= then treats the
+  list as sibling elements, not as one nested element.
+- *=s:url= builds a URL from a named route.* Suppose you mount the
+  =polls= module under =/polls=. Then =polls:vote= gives
+  =/polls/:id/vote=, with =:id= filled in from your keyword
+  arguments. Mount the module at another prefix, and every URL in
+  your application follows.
+- *=s:field-errors= lists the messages of one field.* It returns
+  =NIL= for a field without errors, so =choice-errors= renders
+  nothing for a first visit.
+- *The field name is a symbol in =polls/forms=.* You write it as
+  =forms::choice= in the controllers. The double colon reaches a
+  symbol that the package does not export.
 
-* Step 4 — Implement =results=
+* Step 5 — Implement =results=
 
 #+begin_src lisp
 (defun results-list (question)
@@ -167,82 +197,97 @@ A few patterns worth pointing at:
              (a :href (s:url "polls:detail" :id id-str) "Vote again")))))))))
 #+end_src
 
-Nothing new here — the pattern matches =detail=.
+Nothing here is new. The pattern matches =detail=.
 
-* Step 5 — Implement =vote=
+* Step 6 — Implement =vote=
 
 #+begin_src lisp
+(defun choice-of-question (changeset question)
+  "The choice that the valid CHANGESET names, when it belongs to QUESTION."
+  (let ((choice (mito:find-dao (shiso/models:model-class 'choice)
+                               :id (s:cleaned-value changeset 'forms::choice))))
+    (and choice
+         (eql (models:question-id choice) (mito:object-id question))
+         choice)))
+
 (defun vote (id-str)
   (let* ((id (parse-integer id-str :junk-allowed t))
          (question (models:find-question id)))
-    (cond
-      ((null question)
-       (s:http-response "Question not found." :code 404))
-      (t
-       (let* ((body (s:parse-body-params))
-              (choice-id-str (cdr (assoc :choice body)))
-              (choice-id (and choice-id-str
-                              (parse-integer choice-id-str :junk-allowed t)))
-              (choice (and choice-id
-                           (mito:find-dao 'models:choice :id choice-id))))
-         (cond
-           ((null choice)
-            (s:redirect-response
-             (format nil "~A?error=~A"
-                     (s:url "polls:detail" :id id-str)
-                     (quri:url-encode "You didn't select a choice." :encoding :utf-8))))
-           (t
-            (incf (models:votes choice))
-            (mito:save-dao choice)
-            (s:redirect-response (s:url "polls:results" :id id-str)))))))))
+    (if (null question)
+        (s:http-response "Question not found." :code 404)
+        (let* ((changeset (s:cast 'forms:vote-changeset :data (s:request-params)))
+               (choice (and (s:validate-changeset changeset)
+                            (choice-of-question changeset question))))
+          (cond
+            (choice
+             (incf (models:votes choice))
+             (mito:save-dao choice)
+             (s:redirect-response (s:url "polls:results" :id id-str)))
+            (t
+             ;; A valid id of another question's choice is not a valid choice.
+             (when (s:changeset-validp changeset)
+               (s:add-error changeset 'forms::choice "Select a valid choice."))
+             (detail-page question id-str changeset)))))))
 #+end_src
 
-Two things worth pulling apart:
+Four calls do the work of the form:
 
-** =s:parse-body-params=
+** =s:request-params=
 
-Returns the POST body as an alist of =(KEYWORD . STRING)=. The body
-of =(:choice "3")= comes through as =((:CHOICE . "3"))=. Lookup with
-=(cdr (assoc :choice body))=.
+Returns the body parameters of the current request as an alist of
+=(name . value)= pairs. The names are lowercase strings, and a value
+is a string. The alist is the =:data= that =s:cast= expects.
 
-** Post-then-redirect
+** =s:cast= and =s:validate-changeset=
 
-After a successful vote we redirect (302) to the results page rather
-than rendering directly. This is the standard
-[[https://en.wikipedia.org/wiki/Post/Redirect/Get][Post-Redirect-Get]] pattern —
-it prevents the browser's "refresh to resubmit" prompt from
-re-incrementing the vote count.
+=s:cast= builds a changeset from the data. =s:validate-changeset=
+runs the checks and returns true when every one passes. A failed
+check records its message on the field.
 
-On failure we redirect back to the detail page with an =?error=
-query parameter. The detail controller reads it and renders an
-error block above the form. This is the simplest cross-request
-error pattern; for richer flash messages you'd push the message
-into the session and read it back. There's no built-in flash helper
-yet — open an issue if you need one.
+** =s:cleaned-value=
 
-* Step 6 — Try it
+Returns the checked value of a field. For a =:foreign-key= field, it
+is the id as an integer. You read it only after the changeset is
+valid.
 
-Rebuild, restart, visit =/polls=, click a question, pick a choice,
-and hit "Vote". You should land on the results page with the chosen
-choice's count incremented.
+** =s:add-error=
 
-If you submit without selecting a choice you'll bounce back to the
-detail page with "You didn't select a choice." rendered in red.
+Adds a message of your own to a field. Here, it covers a choice that
+exists but belongs to another question. The changeset cannot see
+that case, so the controller checks it and reports it the same way.
 
-If the form 400s instead, the CSRF token isn't being included.
-Double-check that =(csrf-token-input)= is inside the =(form …)=
-form and not buried somewhere it gets stripped.
+** Post, redirect and re-render
+
+After a successful vote, the controller redirects (302) to the
+results page. This is the [[https://en.wikipedia.org/wiki/Post/Redirect/Get][Post-Redirect-Get]] pattern. It stops the
+browser's "refresh to resubmit" prompt from counting the vote twice.
+
+After a failed vote, the controller draws the detail page again, with
+the changeset. The error appears above the form, and the URL stays
+the same. Nothing changed on the server, so no redirect is needed.
+
+* Step 7 — Try it
+
+Rebuild, restart, and visit =/polls=. Click a question, pick a
+choice, and select "Vote". You land on the results page with the
+choice's count one higher.
+
+Submit without a choice. The detail page appears again, with "This
+field is required." above the form.
+
+If the form returns 400, the CSRF token is missing. Check that
+=(s:ac-csrf-input)= is inside the =(form …)= form.
 
 * What you have
 
-The vote flow works end-to-end:
+The vote flow works end to end:
 
 - =GET /polls/= lists the latest questions.
 - =GET /polls/:id= renders a question with a radio form.
-- =POST /polls/:id/vote= records the vote (CSRF-protected) and
-  redirects.
+- =POST /polls/:id/vote= checks the vote with a changeset, records
+  it, and redirects. The route is CSRF-protected.
 - =GET /polls/:id/results= shows the tally.
-- 404s for missing questions; query-param error rendering for the
-  "no choice selected" case.
+- A missing question returns 404. A bad vote shows the form again
+  with an error.
 
-[[file:04-polls-part-3.org][Continue to part 3]] to add tests.
+[[file:04-polls-part-3.org][Continue to Part 3]] to add tests.
