@@ -1,0 +1,102 @@
+#+TITLE: How to reload the browser when you compile
+#+OPTIONS: toc:2 num:nil
+
+In development, Shiso reloads your open browser tab when you recompile code.
+Edit a component or a controller, press =C-c C-c=, and the tab shows the
+result. You don't switch windows or press a key.
+
+Live reload works only when =:server/debugp= is on. That is the default in
+development. With it off, the live-reload address answers 404 and
+=s:ac-live-reload= renders nothing.
+
+* How it works
+
+Each open tab connects to =/__shiso/live-reload= and waits. Shiso keeps that
+connection open as a stream of server-sent events. When you compile code,
+Shiso writes a reload event to every open stream, and each tab reloads.
+
+In development, Shiso runs on Hunchentoot, because it serves each stream on
+a thread of its own. Woo is the default in other environments. Under Woo, the
+live-reload address answers 204 and does nothing.
+
+* Reload your pages
+
+Add =s:ac-live-reload= to your page skeleton, inside =<body>=. The skeleton
+that =shiso new= creates already has it.
+
+#+begin_src lisp
+(ah:</>
+ (body children
+   (s:ac-live-reload)))
+#+end_src
+
+The component renders a hidden element that connects to the stream with
+Datastar. Your pages need Datastar for this to work.
+
+* Reload the error pages
+
+Shiso's debug pages reload by themselves, with no Datastar. Suppose a
+controller fails and you see the debug 500 page. Fix the code and press
+=C-c C-c=. The tab reloads and shows your page.
+
+The debug 404 page works the same way, so a route you add shows up at once.
+
+* Compile in SLY or SLIME
+
+When SLY or SLIME is connected, Shiso notifies your tabs after each
+successful compile. It does this by wrapping the compile commands in Slynk
+or Swank, only while those packages are loaded. Without an editor, nothing
+changes.
+
+Shiso installs the hook when it starts in debug mode. If you connect your
+editor after you start the server, run this once:
+
+#+begin_src lisp
+(shiso/live-reload:install-editor-hooks)
+#+end_src
+
+Loading a file with =load= or ASDF doesn't count as a compile command. After
+you reload a system, call =(s:notify-reload)=.
+
+** If the hook doesn't fire
+
+Some Slynk or Swank versions may not accept the wrapper. Ask Emacs to call
+Shiso instead. For SLY, add this to your configuration:
+
+#+begin_src emacs-lisp
+(add-hook 'sly-compilation-finished-hook
+          (lambda (successp &rest _)
+            (when (and successp (sly-connected-p))
+              (sly-eval-async '(cl:funcall (cl:intern "NOTIFY-RELOAD" "SHISO"))))))
+#+end_src
+
+SLIME's hook receives only the notes, so read the result from
+=slime-last-compilation-result=:
+
+#+begin_src emacs-lisp
+(add-hook 'slime-compilation-finished-hook
+          (lambda (_notes)
+            (when (and slime-last-compilation-result
+                       (slime-compilation-result.successp
+                        slime-last-compilation-result))
+              (slime-eval-async '(cl:funcall (cl:intern "NOTIFY-RELOAD" "SHISO"))))))
+#+end_src
+
+* Reload from your own code
+
+Call =s:notify-reload= from anywhere. It returns how many tabs it told.
+
+#+begin_src lisp
+(s:notify-reload)
+#+end_src
+
+Use it in a file watcher, or in a hook that runs after you rebuild your CSS.
+
+* Know the limits
+
+- A browser allows about six connections to one address over HTTP/1.1. Each
+  tab keeps one open, so six tabs on the same site can block a seventh page.
+  Close tabs you don't use.
+- A tab that you close frees its stream within a minute. Shiso finds it
+  when the next 15-second check fails to write.
+- =s:stop= closes every stream first, so the server stops without waiting.

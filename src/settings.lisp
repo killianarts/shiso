@@ -88,9 +88,10 @@ without a request. In development, http://localhost and the server's port."
   :default (settei:per-environment :development t :otherwise nil))
 
 (settei:define-setting :server/backend settei:choice-setting
-  "The HTTP server Clack runs."
+  "The HTTP server Clack runs. In development, Hunchentoot, which serves
+the live-reload stream on a thread of its own. Otherwise Woo."
   :options '(:woo :hunchentoot)
-  :default :woo)
+  :default (settei:per-environment :development :hunchentoot :otherwise :woo))
 
 ;;; The database
 

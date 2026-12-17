@@ -13,7 +13,8 @@
 one <link> per CSS-URL and one deferred <script> per SCRIPT-URL. HEAD-EXTRA
 (a pre-built element or fragment) is spliced last into <head> — use it for
 inline <style>, http-equiv metas, or non-deferred module scripts. CHILDREN
-are placed inside <body>."
+are placed inside <body>, followed by S:AC-LIVE-RELOAD, which reloads the
+page when you recompile code in development, if Datastar is on the page."
   (let ((token (s:csrf-token-value)))
     (ah:</>
      (html :lang lang
@@ -29,4 +30,4 @@ are placed inside <body>."
            (loop :for url :in script-urls
                  :collect (ah:</> (script :src url :defer t))))
          head-extra)
-       (body children)))))
+       (body children (s:ac-live-reload))))))

@@ -54,7 +54,7 @@ variables, in development unless SHISO_ENV says otherwise."
     (assert-equal "127.0.0.1" (value :server/host))
     (assert-eql 5000 (value :server/port))
     (assert-eq t (value :server/debugp))
-    (assert-eq :woo (value :server/backend)))
+    (assert-eq :hunchentoot (value :server/backend)))
   ;; The variables deployments already set still work.
   (with-environment ("HOST" "0.0.0.0" "PORT" "5002" "DEBUGP" "false" "SHISO_ENV" "production"
                      "SHISO_SITE_ORIGIN" "https://example.com" "DATABASE_PATH" "db/app.db")

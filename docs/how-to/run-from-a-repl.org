@@ -16,7 +16,7 @@ In Emacs:
 (myapp:start-server)       ; setup-database + shiso:start
 ;; Edit src/modules/.../controllers.lisp
 ;; C-c C-c on the changed defun re-installs it
-;; Reload the page in your browser — the new code is live
+;; Your open browser tab reloads by itself (see "reload the browser")
 (myapp:stop-server)
 #+end_src
 

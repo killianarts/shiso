@@ -10,7 +10,8 @@
                     (#:database #:shiso/database)
                     (#:mail #:shiso/mail)
                     (#:uploads #:shiso/uploads)
-                    (#:mail-queue #:shiso/mail-queue))
+                    (#:mail-queue #:shiso/mail-queue)
+                    (#:live-reload #:shiso/live-reload))
   (:export
    #:*server-connection*
    #:start
@@ -69,8 +70,9 @@ the error-page registry renders it."
   (errors:abort-with 400 :message "CSRF token missing or invalid."))
 
 (defun sessionless-path-p (path prefixes)
-  "True when PATH is under /static/ or one of PREFIXES, the mounts
-DEFINE-APPLICATION gave :sessions nil."
+  "True when PATH is under /static/, /__shiso/ (Shiso's own: the live-reload
+stream) or one of PREFIXES, the mounts DEFINE-APPLICATION gave :sessions
+nil."
   (flet ((under (prefix)
            (let ((n (length prefix)))
              (and (>= (length path) n)
@@ -80,6 +82,7 @@ DEFINE-APPLICATION gave :sessions nil."
                       (char= (char prefix (1- n)) #\/))))))
     (and path
          (or (under "/static/")
+             (under "/__shiso/")
              (some #'under prefixes)))))
 
 (defun wrap-sessions (app sessionless-prefixes)
@@ -114,11 +117,16 @@ find the session in env.
 A new session is saved, and its cookie sent, only once something is stored
 in it, such as a login or a CSRF token for a form. A page that stores
 nothing sends no cookie, so a shared cache such as a CDN can keep it.
-Requests under /static/ and SESSIONLESS-PREFIXES get no session at all."
-  (timing:wrap-request-timing
-   (errors:wrap-http-errors
-    (uploads:wrap-uploads
-     (wrap-sessions inner-app sessionless-prefixes)))))
+Requests under /static/ and SESSIONLESS-PREFIXES get no session at all.
+
+Outside all of these, in debug mode, is the live-reload stream at
+/__shiso/live-reload. It holds its request open for as long as a tab does, so
+it skips timing, the access log, the session and the transaction."
+  (live-reload:wrap-live-reload
+   (timing:wrap-request-timing
+    (errors:wrap-http-errors
+     (uploads:wrap-uploads
+      (wrap-sessions inner-app sessionless-prefixes))))))
 
 (defun ensure-woo-status-lines ()
   "Woo writes status lines from a table that lacks some statuses (428, 429,
@@ -165,6 +173,8 @@ errors open the Lisp debugger in SLY or SLIME, with a RETRY-REQUEST restart."
              (not (errors:editor-connected-p)))
     (warn "shiso: :server/repl-debugger is on, but neither SLY nor SLIME is ~
 connected; unexpected errors show the debug page until one is."))
+  (when (settei:setting :server/debugp)
+    (live-reload:install-editor-hooks))
   (database:setup-database)
   ;; Email waits in the queue if its thread can't start: the site serves.
   (handler-case (mail-queue:start-mail-queue)
@@ -186,6 +196,8 @@ connected; unexpected errors show the debug page until one is."))
                          :use-default-middlewares nil))))
 
 (defun stop ()
+  ;; First: a server can't stop while a thread still serves a live-reload stream.
+  (live-reload:close-all-clients)
   (prog1
       (clack:stop *server-connection*)
     (setf *server-connection* nil)

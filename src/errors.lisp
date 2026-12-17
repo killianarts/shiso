@@ -3,6 +3,7 @@
   (:local-nicknames (#:ah #:almighty-html)
                     (#:settei #:almighty-settei)
                     (#:static #:shiso/static)
+                    (#:live-reload #:shiso/live-reload)
                     (#:internal #:shiso/internal))
   (:export
    ;; Conditions
@@ -362,6 +363,14 @@ code { font-size: 0.9em; }
 }
 ")
 
+(defun live-reload-script ()
+  "A script that reloads the page when you recompile code. It uses the
+browser's EventSource, so a debug page needs no Datastar."
+  (format nil "(function(){
+  var es = new EventSource('~A');
+  es.addEventListener('reload', function(){ location.reload(); });
+})();" live-reload:*path*))
+
 (defun page (title &rest body)
   "A full HTML page around BODY nodes. Strings in BODY are escaped."
   (ah:render-to-string
@@ -481,7 +490,8 @@ editing the file takes effect at once."
                          (if (http-error-message c)
                              (format nil ": ~A" (http-error-message c))
                              "."))))
-                 (debug-note "You're seeing this because debug mode is on and the request came from this machine. Set shiso:*debug-404* to NIL to preview your own 404 page."))))))
+                 (debug-note "You're seeing this because debug mode is on and the request came from this machine. Set shiso:*debug-404* to NIL to preview your own 404 page.")
+                 (ah:</> (script (raw! (live-reload-script)))))))))
 
 (defun debug-page-response (c backtrace env)
   "The debug 500 page: the condition, its backtrace and the request line.
@@ -499,7 +509,8 @@ Never the env: it holds the session cookie and CSRF token."
                    (ah:</> (pre (or (ignore-errors (princ-to-string c)) "(unprintable condition)")))
                    (ah:</> (h2 "Backtrace"))
                    (ah:</> (pre (or backtrace "")))
-                   (debug-note "You're seeing this because debug mode is on and the request came from this machine. With :server/repl-debugger on and SLY or SLIME connected, this error would open the debugger instead, with a RETRY-REQUEST restart."))))))
+                   (debug-note "You're seeing this because debug mode is on and the request came from this machine. With :server/repl-debugger on and SLY or SLIME connected, this error would open the debugger instead, with a RETRY-REQUEST restart.")
+                   (ah:</> (script (raw! (live-reload-script)))))))))
 
 (defun html-error-response (c env)
   (let ((status (http-error-status c)))

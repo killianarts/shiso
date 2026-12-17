@@ -341,7 +341,12 @@
                 #:one-of)
 
   (:import-from #:shiso/components
-                #:ac-csrf-input)
+                #:ac-csrf-input
+                #:ac-live-reload)
+
+  ;; Live reload in development
+  (:import-from #:shiso/live-reload
+                #:notify-reload)
 
   (:import-from #:shiso/models
                 ;; Structs
@@ -669,6 +674,10 @@
 
    ;; Components
    #:ac-csrf-input
+   #:ac-live-reload
+
+   ;; Live reload in development
+   #:notify-reload
 
    ;; Auth
    #:hash-password

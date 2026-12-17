@@ -118,7 +118,7 @@ keeping what was set there.
 | =:server/host=        | =127.0.0.1=                                   | =SHISO_SERVER_HOST=, =HOST=     |
 | =:server/port=        | =5000=                                        | =SHISO_SERVER_PORT=, =PORT=     |
 | =:server/debugp=      | development: true; otherwise false            | =SHISO_SERVER_DEBUGP=, =DEBUGP= |
-| =:server/backend=     | =:woo=                                        | =SHISO_SERVER_BACKEND=          |
+| =:server/backend=     | development: =:hunchentoot=; otherwise =:woo= | =SHISO_SERVER_BACKEND=          |
 | =:server/repl-debugger= | false                                       | =SHISO_SERVER_REPL_DEBUGGER=    |
 | =:server/timing-header= | =:total=; or =:full=, =:off=                | =SHISO_SERVER_TIMING_HEADER=    |
 | =:server/access-log=  | =:logfmt=; or =:json=, =:off=                 | =SHISO_SERVER_ACCESS_LOG=       |

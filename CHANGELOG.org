@@ -35,6 +35,10 @@ language, and send email from it.
   database.
 - *Debugging.* In development, =:debugp :repl= opens the Lisp debugger
   on an error, so you can fix the code and retry the request.
+- *Live reload.* In development, the open browser tab reloads when you
+  recompile a component or a controller, with no key to press. Add
+  =shiso:ac-live-reload= to your page skeleton, and the tab follows
+  your edits.
 - *Routing.* Controllers receive URL parameters already checked and
   converted, as in ="/<int:id>"=, so they need less code. Redirects
   and logins work in modules mounted at a prefix.
@@ -69,6 +73,17 @@ language, and send email from it.
 
 ** Added
 
+- Live reload, in =shiso/live-reload=. In debug mode, =/__shiso/live-reload=
+  streams server-sent events to open tabs.
+  - =notify-reload= tells every open tab to reload. =close-all-clients=
+    ends the streams; =stop= calls it first.
+  - =ac-live-reload= renders a hidden Datastar element that connects to
+    the stream. It renders nothing unless =:server/debugp= is true.
+    =ac-page-skeleton= in a new project includes it.
+  - The debug 500 and 404 pages reload with a plain =EventSource=, so
+    they need no Datastar.
+  - After a successful compile, Shiso calls =notify-reload= from SLY's
+    Slynk and SLIME's Swank, when either is loaded.
 - Changesets, in =shiso/changesets=, which replace the forms layer:
   - =define-changeset= declares typed fields, or takes them from a
     model with =:model=, =:fields= and =:exclude=. You can override
@@ -447,9 +462,19 @@ language, and send email from it.
     are present.
 34. Back up =:uploads/root= with your database. The database holds the
     keys, and the directory holds the files.
+35. Shiso now lists =clack-handler-hunchentoot= as a dependency. If you
+    vendor your libraries, add =hunchentoot=, =chunga=, =cl-fad=, =md5=,
+    =rfc2388= and =trivial-backtrace=.
+36. To keep Woo in development, set =SHISO_SERVER_BACKEND=woo=. Live
+    reload then does nothing.
+37. To reload pages on compile, add =(s:ac-live-reload)= inside =<body>=
+    in your page skeleton. Your pages need Datastar.
 
 ** Changed
 
+- =:server/backend= defaults to =:hunchentoot= in development and to
+  =:woo= otherwise. Hunchentoot serves each live-reload stream on a
+  thread of its own.
 - A request whose =Content-Length= is over =:uploads/max-request-bytes=
   (10 MiB by default) gets a 413 before Shiso reads the body.
 - =wrap-app= installs the uploads middleware between the error layer

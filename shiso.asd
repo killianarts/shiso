@@ -8,7 +8,11 @@
   :build-pathname "shiso"
   :entry-point "shiso/cli:main"
   :depends-on (:clack
+               :clack-socket
                :woo
+               ;; Development's server: the live-reload stream holds a
+               ;; thread per open tab, which Hunchentoot's model suits.
+               :clack-handler-hunchentoot
                :myway
                :lack
                :lack-component
@@ -68,6 +72,9 @@
                  (:file "internal")
                  ;; Settings: everything after may define or read them.
                  (:file "settings")
+                 ;; Live reload in development: after settings, before
+                 ;; the components, errors and server that use it.
+                 (:file "live-reload")
                  (:file "modules")
                  (:file "static")
                  ;; Before routing: DEFINE-APPLICATION's expansion names
@@ -191,7 +198,8 @@
                  (:file "timing")
                  (:file "mail")
                  (:file "mail-queue")
-                 (:file "management"))))
+                 (:file "management")
+                 (:file "live-reload"))))
   :perform (test-op (o s)
                     (dolist (pkg '(:shiso/t/routes
                                    :shiso/t/modules
@@ -210,6 +218,7 @@
                                    :shiso/t/timing
                                    :shiso/t/mail
                                    :shiso/t/mail-queue
-                                   :shiso/t/management))
+                                   :shiso/t/management
+                                   :shiso/t/live-reload))
                       (uiop:symbol-call :lisp-unit2 :run-tests :package pkg))))
 

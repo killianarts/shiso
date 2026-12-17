@@ -19,13 +19,17 @@ the application parameter (the thing =define-application= produced).
 |-----------+---------------+-----------------------------------------------------|
 | =host=    | ="127.0.0.1"= | Bind address                                        |
 | =port=    | =5000=        | Bind port                                           |
-| =debugp=  | =T=           | Forwarded to Woo as =:debug=. /Leave nil for prod./ |
+| =debugp=  | =T=           | Forwarded to Clack as =:debug=. /Leave nil for prod./ |
 
 ** Side effects
 
 - Installs the session + locale + CSRF middleware stack (see =wrap-app=).
 - Calls =shiso:ensure-localisations= so catalogs are loaded.
-- Calls =clack:clackup= with =:server :woo=.
+- Calls =clack:clackup= with the =:server/backend= setting: Hunchentoot in
+  development, Woo otherwise.
+- In debug mode, hooks SLY's and SLIME's compile commands so that a
+  successful compile reloads open tabs. See
+  [[file:../how-to/reload-the-browser-when-you-compile.org][how to reload the browser when you compile]].
 - Stores the connection handle in =*server-connection*=.
 
 ** Errors
