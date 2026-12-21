@@ -152,12 +152,56 @@ with the session. This includes a message that you set after
 ** =authenticate=  /function/
 
 #+begin_src lisp
-(shiso/auth:authenticate EMAIL PLAINTEXT-PASSWORD) => user-or-nil
+(shiso/auth:authenticate EMAIL PLAINTEXT-PASSWORD
+                         &key (rate-limit t) client-address) => user-or-nil
 #+end_src
 
 Look up by email, verify password, check =is-active=. Returns the
 user or =NIL=. /Does not log in/ — caller decides whether to call
 =login-user=.
+
+It counts failed attempts per email address and per client address.
+Past either limit, it signals =shiso:too-many-requests= with
+=Retry-After=, and doesn't check the password.
+
+- The email address is compared without case and outer spaces.
+- An address without an account counts like any other. So the limit
+  doesn't reveal which addresses have accounts.
+- Each attempt takes one of the email address's attempts before the
+  password is checked. So parallel attempts on one account can't
+  check more passwords than the limit allows.
+- A success clears the email address's count. The client address's
+  count stays, so signing in to a spare account doesn't clear it.
+- The client address counts as =address-bucket= gives it: an IPv6
+  client counts as its /64 network.
+- =CLIENT-ADDRESS= defaults to =(shiso:client-address)= for the current
+  request. Without one, only the per-email limit applies.
+- With =:rate-limit nil=, nothing is counted or checked.
+
+Your own controller can call =authenticate= without catching the
+condition. The error middleware then answers with a 429 page, or with
+problem details for a JSON client.
+
+** =reset-login-attempts=  /function/
+
+#+begin_src lisp
+(shiso:reset-login-attempts &key EMAIL IP)
+#+end_src
+
+Forget the failed attempts counted for =EMAIL=, for the client address
+=IP=, or both. Use it to unlock an account at once.
+
+** Settings for failed attempts
+
+| Setting                       | Default | Meaning                                                    |
+|-------------------------------+---------+------------------------------------------------------------|
+| =:auth/login-account-limit=   | =5=     | Failed attempts one email address may have in its window   |
+| =:auth/login-account-window=  | =900=   | That window, in seconds                                    |
+| =:auth/login-ip-limit=        | =20=    | Failed attempts one client address may have in its window  |
+| =:auth/login-ip-window=       | =900=   | That window, in seconds                                    |
+
+A limit of 0 turns that limit off. =:rate-limit/enabled nil= turns off
+both. See [[file:rate-limiting.org][reference: rate limiting]].
 
 * Guards
 
@@ -273,12 +317,20 @@ prevent open-redirect).
 | Method | Path     | Name            | Notes                                  |
 |--------+----------+-----------------+----------------------------------------|
 | GET    | =/login=  | =login=         | Renders form                           |
-| POST   | =/login=  | =login=         | Validates; on success, rotates session ID, redirects |
+| POST   | =/login=  | =login=         | Validates; on success, rotates session ID, redirects. 429 with the form when locked |
 | POST   | =/logout= | =logout=        | Clears session, redirects              |
 | GET    | =/signup= | =signup=        | Renders form                           |
-| POST   | =/signup= | =signup=        | Creates user, logs in, redirects        |
+| POST   | =/signup= | =signup=        | Creates user, logs in, redirects. Limited by =:auth-signup= |
 
 GET =/logout= is a no-op redirect — a stray link can't sign you out.
+
+POST =/signup= has the rate limit =:auth-signup=: ten sign-ups an hour
+from one client address. Define =:auth-signup= again to change it:
+
+#+begin_src lisp
+(shiso:define-rate-limit :auth-signup
+  (:limit 3 :per :hour :methods :post))
+#+end_src
 
 * Changesets — =shiso/auth=
 

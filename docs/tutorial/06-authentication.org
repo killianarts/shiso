@@ -113,6 +113,10 @@ DB:
   URLs are rejected to prevent open-redirect).
 - On failure: re-renders with "Invalid email or password." against
   =:__all__=.
+- After five failures for one email address in 15 minutes: re-renders
+  with "Too many failed sign-in attempts." The status is 429, with a
+  =Retry-After= header. The password isn't checked until the oldest
+  failure expires.
 
 A CSRF token is automatically injected as a hidden =_csrf_token=
 input, so the POST passes the CSRF middleware.
@@ -326,8 +330,6 @@ there:
 - *Remember-me / persistent cookies* -- Lack's session state is
   cookie-based but session-scoped. Persistent login wants a separate
   long-lived token.
-- *Rate limiting on login* -- not built in. Front with a
-  reverse-proxy rule for now, or add a per-IP counter in a follow-up.
 - *Permission objects / groups* -- only =is-staff= is provided. If you
   need finer permissions, model them yourself or wait for a future
   =shiso/auth/permissions= module.

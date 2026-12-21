@@ -53,6 +53,8 @@ Goal-driven recipes. Skim by title until one matches your problem.
   log, slow requests and repeated queries
 - [[file:how-to/cache-pages-and-purge-cdn.org][Cache pages and purge the CDN]] — cache policies, =Cache-Control=
   headers, and Cloudflare purges when content changes
+- [[file:how-to/rate-limit-routes.org][Rate-limit routes]] — =:rate-limit= on routes and modules, sign-in
+  limits, and the client's address behind a proxy
 - [[file:how-to/set-up-authentication.org][Set up authentication in a new project]]
 - [[file:how-to/add-translations.org][Add translations]]
 - [[file:how-to/customize-the-scaffolder-templates.org][Customize the scaffolder templates]]
@@ -82,6 +84,8 @@ parameter shapes, return values, and one-line examples.
 - [[file:reference/htmx.org][htmx]] — =htmx-request-p=, =htmx-response=, HX-* headers, htmx-ext-sse
 - [[file:reference/caching.org][caching]] — =define-cache-policy=, =:cache=, =purge-cdn=, the
   =:cdn/= settings
+- [[file:reference/rate-limiting.org][rate limiting]] — =define-rate-limit=, =:rate-limit=, =client-address=,
+  stores, the =:rate-limit/= settings
 - [[file:reference/uploads.org][uploads]] — =request-file=, file validators, storage backends,
   =file-response=, the =:uploads/= settings
 - [[file:reference/validators.org][validators]] — built-in validators, =define-validator= and custom messages

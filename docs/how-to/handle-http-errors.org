@@ -14,13 +14,14 @@ Signal it. Nothing has to be returned or threaded back up:
 (s:abort-with 404)
 (s:abort-with 403 :message "Members only.")
 (s:abort-with 405 :allowed '(:post))         ; sets the Allow header
-(s:abort-with 429 :headers '(:retry-after "60"))
+(s:abort-with 429 :retry-after 60)           ; sets the Retry-After header
 (error 's:not-found)                         ; the same as (s:abort-with 404)
 #+end_src
 
 The conditions are =s:bad-request= (400), =s:unauthorized= (401),
-=s:forbidden= (403), =s:not-found= (404), =s:method-not-allowed= (405) and
-=s:internal-server-error= (500), all under =s:http-error=. Any other status
+=s:forbidden= (403), =s:not-found= (404), =s:method-not-allowed= (405),
+=s:too-many-requests= (429) and =s:internal-server-error= (500), all under
+=s:http-error=. Any other status
 from 400 to 599 works with =abort-with=. A 4xx's =:message= is shown on the
 default page and in JSON; a 5xx's never is.
 

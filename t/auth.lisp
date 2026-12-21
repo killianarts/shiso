@@ -196,11 +196,13 @@ of BODY. Lets us exercise signup-changeset's :clean without a DB."
   (make-hash-table :test 'equal))
 
 (defun submit (path session params)
-  "GET PATH for its CSRF token, then POST PARAMS to it."
-  (let ((token (th:csrf-token-in (th:call-module :shiso-auth path session))))
-    (th:call-module :shiso-auth path session
-                    :method :POST
-                    :params (acons "_csrf_token" token params))))
+  "GET PATH for its CSRF token, then POST PARAMS to it. Each call counts
+against fresh rate limits, so tests run again in one image don't reach them."
+  (th:with-isolated-registries (:rate-limits)
+    (let ((token (th:csrf-token-in (th:call-module :shiso-auth path session))))
+      (th:call-module :shiso-auth path session
+                      :method :POST
+                      :params (acons "_csrf_token" token params)))))
 
 (defun signup-params (email password &optional (confirmation password))
   `(("email" . ,email)

@@ -182,6 +182,21 @@ Any POST/PUT/DELETE/PATCH form needs a =_csrf_token= hidden input:
 GET/HEAD/OPTIONS bypass the CSRF check, so plain page rendering needs
 no token.
 
+* Step 9 — Check the sign-in limits (optional)
+
+Shiso limits failed sign-in attempts by default. Five failures for one
+email address lock it for 15 minutes. Twenty failures from one client
+address lock that client out of every account.
+
+Behind a reverse proxy, every request comes from the proxy's address.
+Tell Shiso to trust the proxy, so that it reads the client's address:
+
+#+begin_src lisp
+(shiso:configure :server/trusted-proxies '("127.0.0.1"))
+#+end_src
+
+To change the limits, see [[file:rate-limit-routes.org][how to rate-limit routes]].
+
 * Verification checklist
 
 After completing the steps above:
@@ -190,6 +205,8 @@ After completing the steps above:
 - [ ] =POST /login= with valid credentials redirects to
   =*post-login-redirect*=.
 - [ ] =POST /login= with bad credentials re-renders with an error.
+- [ ] A sixth =POST /login= with a bad password for one email answers
+  429, with the form and a =Retry-After= header.
 - [ ] =GET /admin= as an anonymous user redirects to
   =/login?next=%2Fadmin=.
 - [ ] =GET /admin= as a non-staff user returns 403.
@@ -234,7 +251,6 @@ library twice (quicklisp + =vendored/=), not from the auth code.
 - Password reset by email (no mailer yet).
 - Email verification.
 - Remember-me / persistent cookies.
-- Per-IP login rate limiting.
 - Permission objects beyond =is-staff=.
 
 For background and rationale, see =AUTHENTICATION-TUTORIAL.org=. For

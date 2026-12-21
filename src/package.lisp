@@ -28,6 +28,8 @@
                 #:not-found
                 #:method-not-allowed
                 #:allowed-methods
+                #:too-many-requests
+                #:retry-after
                 #:internal-server-error
                 #:abort-with
                 #:condition-http-status
@@ -73,6 +75,25 @@
   (:import-from #:shiso/cache
                 #:define-cache-policy)
 
+  (:import-from #:shiso/rate-limit
+                #:define-rate-limit
+                #:find-rate-limit
+                #:remove-rate-limit
+                #:check-rate-limit
+                #:enforce-rate-limit
+                #:reset-rate-limit
+                #:clear-rate-limits
+                #:client-address
+                #:rate-limit-store
+                #:memory-rate-limit-store
+                #:*rate-limit-store*
+                #:store-hit
+                #:store-hit-all
+                #:store-peek
+                #:store-record
+                #:store-reset
+                #:store-clear)
+
   (:import-from #:shiso/cdn
                 #:purge-cdn
                 #:cdn-error)
@@ -105,6 +126,7 @@
                 #:session-value
                 #:delete-session
                 #:authenticate
+                #:reset-login-attempts
                 #:check-guard
                 #:with-guard
                 #:guard-controller
@@ -420,6 +442,8 @@
    #:not-found
    #:method-not-allowed
    #:allowed-methods
+   #:too-many-requests
+   #:retry-after
    #:internal-server-error
    #:abort-with
    #:condition-http-status
@@ -579,6 +603,24 @@
    #:static
    #:cached-static
    #:define-cache-policy
+   ;; Rate limits
+   #:define-rate-limit
+   #:find-rate-limit
+   #:remove-rate-limit
+   #:check-rate-limit
+   #:enforce-rate-limit
+   #:reset-rate-limit
+   #:clear-rate-limits
+   #:client-address
+   #:rate-limit-store
+   #:memory-rate-limit-store
+   #:*rate-limit-store*
+   #:store-hit
+   #:store-hit-all
+   #:store-peek
+   #:store-record
+   #:store-reset
+   #:store-clear
    #:purge-cdn
    #:cdn-error
    #:absolute-url
@@ -712,6 +754,7 @@
    #:session-value
    #:delete-session
    #:authenticate
+   #:reset-login-attempts
    #:check-guard
    #:with-guard
    #:guard-controller

@@ -20,10 +20,11 @@ registry.
 | =(:urls URL-SPEC*)= | The module's routes (see below)                                           |
 | =(:guard SPEC)=     | Authentication/authorisation guard — see [[file:auth.org][reference: auth]] |
 | =(:cache POLICY)=   | Cache policy of the module's routes — see [[file:caching.org][reference: caching]] |
+| =(:rate-limit SPEC)= | Rate limit of the module's routes — see [[file:rate-limiting.org][reference: rate limiting]] |
 
 ** URL specs
 
-Each =URL-SPEC= is =(METHOD PATH CONTROLLER NAME &key GUARD CACHE)=:
+Each =URL-SPEC= is =(METHOD PATH CONTROLLER NAME &key GUARD CACHE RATE-LIMIT)=:
 
 #+begin_src lisp
 (:GET            "/"            'controllers:index   "index")
@@ -51,6 +52,10 @@ Each =URL-SPEC= is =(METHOD PATH CONTROLLER NAME &key GUARD CACHE)=:
 - *CACHE* — optional. =:cache POLICY= replaces the module's cache policy
   for this route, and =:cache nil= removes it. See
   [[file:caching.org][reference: caching]].
+- *RATE-LIMIT* — optional. =:rate-limit SPEC= replaces the module's rate
+  limit for this route, and =:rate-limit nil= removes it. The limit is
+  checked before the guard and the controller. See
+  [[file:rate-limiting.org][reference: rate limiting]].
 
 ** Effect
 
@@ -142,7 +147,8 @@ don't handle this", which triggers fall-through.
 (shiso:define-route METHOD PATH
   :controller CONTROLLER
   :name NAME
-  &key (regexp nil) (routes *routes*))
+  &key (regexp nil) (routes *routes*) module
+       (guard :inherit) (cache :inherit) (rate-limit :inherit))
 #+end_src
 
 Register a single route on the global *routes* parameter (or on

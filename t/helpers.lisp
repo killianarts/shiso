@@ -235,7 +235,9 @@ Each spec in SPECS may be:
   :sitemaps                  — fresh shiso:*sitemap-registry*
   :error-pages               — fresh shiso/errors:*error-pages*
   :static                    — fresh manifest/warned/project-static-root specials
-  :cache-policies            — fresh table of named cache policies"
+  :cache-policies            — fresh table of named cache policies
+  :rate-limits               — a copy of the named rate limits, and a fresh
+                               memory store"
   (let ((pre-bindings '())
         (bindings '())
         (setup-forms '()))
@@ -272,6 +274,18 @@ Each spec in SPECS may be:
            (push `(errors:*error-pages* (make-hash-table :test 'eql)) bindings))
           (:cache-policies
            (push `(shiso/cache:*cache-policies* (make-hash-table :test 'eq)) bindings))
+          (:rate-limits
+           ;; A copy, so that Shiso's own policies, such as :auth-signup,
+           ;; are still defined.
+           (push `(shiso/rate-limit:*rate-limits*
+                   (let ((copy (make-hash-table :test 'eq)))
+                     (maphash (lambda (k v) (setf (gethash k copy) v))
+                              shiso/rate-limit:*rate-limits*)
+                     copy))
+                 bindings)
+           (push `(shiso/rate-limit:*rate-limit-store*
+                   (make-instance 'shiso/rate-limit:memory-rate-limit-store))
+                 bindings))
           (:static
            (push `(shiso/static::*static-manifest* :absent) bindings)
            (push `(shiso/static::*static-manifest-path* nil) bindings)

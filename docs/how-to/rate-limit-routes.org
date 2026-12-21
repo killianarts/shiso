@@ -1,0 +1,230 @@
+#+TITLE: How to rate-limit routes
+#+OPTIONS: toc:2 num:nil
+
+A rate limit caps how often one client may call a route. It protects
+forms such as signup and contact from bots, and expensive pages from
+overuse. Over the limit, the client gets =429 Too Many Requests= and a
+=Retry-After= header that says when to try again.
+
+Shiso also limits failed sign-in attempts. That limit is on by default.
+See [[*Tune the sign-in limits][Tune the sign-in limits]].
+
+Signatures: [[file:../reference/rate-limiting.org][reference: rate limiting]].
+
+* Limit one route
+
+Add =:rate-limit= to the route's URL spec:
+
+#+begin_src lisp
+(shiso:define-module contact
+  (:urls ((:GET :POST) "/" 'contact "contact"
+          :rate-limit (:limit 5 :per :hour :methods :post))))
+#+end_src
+
+Each client address may now send the form five times an hour.
+=:methods :post= leaves the GET that shows the form unlimited.
+
+=:per= takes seconds, or =:second=, =:minute=, =:hour= or =:day=.
+
+* Name a limit you use more than once
+
+Define the limit with =shiso:define-rate-limit=:
+
+#+begin_src lisp
+(shiso:define-rate-limit :form
+  (:limit 5 :per :hour :methods :post))
+#+end_src
+
+Then name it on each route:
+
+#+begin_src lisp
+(shiso:define-module newsletter
+  (:urls ((:GET :POST) "/subscribe" 'subscribe "subscribe" :rate-limit :form)
+         ((:GET :POST) "/feedback"  'feedback  "feedback"
+          :rate-limit (:form :limit 2))))
+#+end_src
+
+=(:form :limit 2)= uses =:form= with your keys on top. Keys replace the
+limit's own.
+
+Each route keeps its own count. To give routes one count between them,
+add the same =:scope= to each:
+
+#+begin_src lisp
+(shiso:define-rate-limit :form
+  (:limit 5 :per :hour :methods :post :scope "forms"))
+#+end_src
+
+* Limit every route in a module
+
+Add a =:rate-limit= option to the module:
+
+#+begin_src lisp
+(shiso:define-module search
+  (:rate-limit ((:limit 10 :per :minute)
+                (:limit 300 :per :day)))
+  (:urls (:GET "/"     'search "search")
+         (:GET "/help" 'help   "help" :rate-limit nil)))
+#+end_src
+
+The list holds two rules, and a request must pass both. This allows
+bursts of up to ten a minute, but no more than 300 a day. =:rate-limit
+nil= removes the limit from =/help=.
+
+* Count per user instead of per address
+
+Many people can share one address, as in an office. To count each
+signed-in user apart, use =:by :user=:
+
+#+begin_src lisp
+(shiso:define-rate-limit :export
+  (:limit 3 :per :hour :by :user))
+#+end_src
+
+A visitor who isn't signed in counts per address.
+
+To count by something else, give a function of the request's env. Its
+value is the key. Return =NIL= to exempt the request:
+
+#+begin_src lisp
+(defun api-key (env)
+  (gethash "x-api-key" (getf env :headers)))
+
+(shiso:define-rate-limit :api
+  (:limit 100 :per :minute :by api-key))
+#+end_src
+
+* Limit an action inside a controller
+
+Call =shiso:enforce-rate-limit= with a key of your own:
+
+#+begin_src lisp
+(defun send-invite (team-id)
+  (shiso:enforce-rate-limit (format nil "invite:~A" team-id)
+                            :limit 20 :per :day
+                            :message "Your team can send 20 invites a day.")
+  (deliver-invite team-id))
+#+end_src
+
+Over the limit, it signals =shiso:too-many-requests=. Shiso answers
+with a 429 page, or with problem details for a JSON client.
+
+To decide for yourself, call =shiso:check-rate-limit=. It returns
+whether the hit is allowed, the hits left, and the seconds to wait.
+
+* Show your own 429 page
+
+Define an error page for status 429:
+
+#+begin_src lisp
+(shiso:define-error-page 429 (c)
+  (layout "Slow down"
+    (format nil "Try again in ~D seconds." (shiso:retry-after c))))
+#+end_src
+
+Shiso still adds the =Retry-After= header to your page.
+
+* Tune the sign-in limits
+
+=shiso:authenticate= counts failed attempts in two ways:
+
+- Per email address: 5 failures in 15 minutes lock that address.
+- Per client address: 20 failures in 15 minutes lock that client out
+  of every account.
+
+A locked attempt fails at once, without checking the password. The
+built-in =/login= page shows the reason and answers with a 429.
+Signing in clears the email address's count, but not the client
+address's.
+
+Change the limits in your settings:
+
+#+begin_src lisp
+(shiso:configure
+  :auth/login-account-limit 10
+  :auth/login-ip-window 3600)
+#+end_src
+
+Set a limit to 0 to turn it off. To unlock an account at once, call
+=shiso:reset-login-attempts=:
+
+#+begin_src lisp
+(shiso:reset-login-attempts :email "alice@example.com")
+#+end_src
+
+The built-in =/signup= page allows ten sign-ups an hour from one
+address. To change that, define =:auth-signup= again:
+
+#+begin_src lisp
+(shiso:define-rate-limit :auth-signup
+  (:limit 3 :per :hour :methods :post))
+#+end_src
+
+* Behind a proxy
+
+Behind nginx, a load balancer or a CDN, every request connects from the
+proxy. Without more setup, all your visitors share one count.
+
+Shiso logs one warning when it sees this. The warning appears when a
+request comes from this machine with a forwarding header, and
+=:server/trusted-proxies= leaves this machine out. Look for a line
+that starts with =RATE-LIMIT=.
+
+Tell Shiso which proxies to trust:
+
+#+begin_src lisp
+(shiso:configure
+  :server/trusted-proxies '("127.0.0.1"))
+#+end_src
+
+Shiso then reads the client's address from =X-Forwarded-For=. An IPv6
+client counts as its /64 network, since it usually has a whole /64. It
+reads the header only when the request comes from a trusted proxy. It
+skips the trusted proxies from the right, so a client can't claim
+another address.
+
+If your proxy sends the address in another header, name it:
+
+#+begin_src lisp
+(shiso:configure
+  :server/trusted-proxies '("127.0.0.1")
+  :server/client-ip-header "x-real-ip")
+#+end_src
+
+Behind Cloudflare alone, trust Cloudflare's networks and read
+=cf-connecting-ip=. Cloudflare publishes its networks at
+https://www.cloudflare.com/ips/.
+
+Often nginx or Caddy runs on the same machine, between Cloudflare and
+Shiso. Then every request connects from =127.0.0.1=, not from
+Cloudflare. Follow these steps:
+
+1. Trust =127.0.0.1=, and read =cf-connecting-ip=.
+2. In nginx or Caddy, accept connections from Cloudflare's networks
+   only.
+3. Have the proxy pass on =CF-Connecting-IP= as Cloudflare sent it.
+
+Without step 2, a client that reaches your server directly can write
+its own =CF-Connecting-IP=.
+
+To check the setup, log =(shiso:client-address)= from a controller.
+Visit the page from two networks. Each visit should log a different
+address.
+
+* Run more than one server
+
+The default store keeps counts in each server's memory. With two
+servers behind a load balancer, a client may get up to twice the limit.
+To share counts, write a store of your own. See
+[[file:../reference/rate-limiting.org][reference: rate limiting]].
+
+* Turn limits off
+
+Set =:rate-limit/enabled= to =NIL=:
+
+#+begin_src lisp
+(shiso:configure :rate-limit/enabled nil)
+#+end_src
+
+This turns off the route limits and the sign-in limits. It suits a load
+test. Leave limits on in production.

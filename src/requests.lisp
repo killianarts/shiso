@@ -12,6 +12,11 @@
 
 (defparameter *request* nil)
 
+;; Rate limits read the current request's env: its address and session.
+(setf shiso/rate-limit:*env-function*
+      (lambda ()
+        (and *request* (req:request-env *request*))))
+
 (defmethod lack/component:call ((this modules:module) env)
   "Dispatch ENV through THIS module's mapper. Returns two values:
 the Lack response, and a boolean indicating whether the module

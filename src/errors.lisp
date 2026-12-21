@@ -22,6 +22,8 @@
    #:not-found-mounts
    #:method-not-allowed
    #:allowed-methods
+   #:too-many-requests
+   #:retry-after
    #:internal-server-error
    #:abort-with
    #:condition-http-status
@@ -148,6 +150,11 @@ may return just the inner content.")
   ((allowed :initarg :allowed :initform nil :reader allowed-methods))
   (:default-initargs :status 405))
 
+(define-condition too-many-requests (http-client-error)
+  ;; Seconds until the client may try again, sent as Retry-After, or NIL.
+  ((retry-after :initarg :retry-after :initform nil :reader retry-after))
+  (:default-initargs :status 429))
+
 (define-condition internal-server-error (http-server-error) ()
   (:default-initargs :status 500))
 
@@ -158,21 +165,27 @@ may return just the inner content.")
     (403 'forbidden)
     (404 'not-found)
     (405 'method-not-allowed)
+    (429 'too-many-requests)
     (500 'internal-server-error)
     (t (if (< status 500) 'http-client-error 'http-server-error))))
 
-(defun abort-with (status &rest initargs &key message headers allowed type)
+(defun abort-with (status &rest initargs &key message headers allowed retry-after type)
   "Signal the HTTP error for STATUS (400-599). MESSAGE is shown on the default
 page and as the JSON detail; HEADERS are added to the response; ALLOWED is the
-methods for a 405's Allow header; TYPE is an RFC 9457 problem type URI."
+methods for a 405's Allow header; RETRY-AFTER is the seconds for a 429's
+Retry-After header; TYPE is an RFC 9457 problem type URI."
   (declare (ignore message headers type))
   (check-type status (integer 400 599))
   (let ((class (status-condition-class status)))
+    (setf initargs (copy-list initargs))
     (unless (eq class 'method-not-allowed)
-      (setf initargs (copy-list initargs))
+      (when allowed
+        (warn "ABORT-WITH ~D ignores :ALLOWED; only 405 has an Allow header." status))
       (remf initargs :allowed))
-    (when (and allowed (not (eq class 'method-not-allowed)))
-      (warn "ABORT-WITH ~D ignores :ALLOWED; only 405 has an Allow header." status))
+    (unless (eq class 'too-many-requests)
+      (when retry-after
+        (warn "ABORT-WITH ~D ignores :RETRY-AFTER; only 429 has a Retry-After header." status))
+      (remf initargs :retry-after))
     (apply #'error class :status status initargs)))
 
 ;;; Mapping other conditions to statuses (Rails' rescue_responses, Phoenix's
@@ -404,7 +417,10 @@ browser's EventSource, so a debug page needs no Datastar."
 (defun extra-headers (c)
   (append (http-error-headers c)
           (when (and (typep c 'method-not-allowed) (allowed-methods c))
-            (list :allow (format nil "~{~A~^, ~}" (allowed-methods c))))))
+            (list :allow (format nil "~{~A~^, ~}" (allowed-methods c))))
+          (when (and (typep c 'too-many-requests)
+                     (typep (retry-after c) '(integer 1)))
+            (list :retry-after (princ-to-string (retry-after c))))))
 
 (defun problem-json-response (c &optional detail)
   "RFC 9457 problem details. Title is always the reason phrase (as the RFC

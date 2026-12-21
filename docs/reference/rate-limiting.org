@@ -1,0 +1,296 @@
+#+TITLE: Reference: rate limiting
+#+OPTIONS: toc:2 num:nil
+
+Package: =shiso/rate-limit=, re-exported from =shiso=. A rate limit caps
+how many requests one client may make in a window of time. Over the
+limit, the client gets =429 Too Many Requests= with a =Retry-After=
+header.
+
+Recipe: [[file:../how-to/rate-limit-routes.org][how to rate-limit routes]].
+
+* How counting works
+
+Shiso keeps a sliding window log. For each key, it records the time of
+each hit in the window, and at most =:limit= of them. A request is
+allowed when fewer than =:limit= hits fall in the last =:per= seconds.
+
+- =Retry-After= is exact: the seconds until the oldest hit leaves the
+  window.
+- A client can't send twice the limit across the edge of a window, as
+  it can with fixed windows.
+- A refused request records nothing, so retrying early doesn't extend
+  the wait.
+
+The time comes from =get-internal-real-time=. On SBCL, that clock is
+monotonic, so changing the system clock doesn't reset a limit.
+
+* =define-rate-limit=  /macro/
+
+#+begin_src lisp
+(shiso:define-rate-limit NAME SPEC) => NAME
+#+end_src
+
+Name a rate limit. =NAME= is a keyword. =SPEC= is not evaluated. It is
+one rule, or a list of rules that must all allow a request.
+
+#+begin_src lisp
+(shiso:define-rate-limit :contact-form
+  (:limit 5 :per :hour :methods :post))
+
+(shiso:define-rate-limit :search
+  ((:limit 10 :per :minute)
+   (:limit 200 :per :day)))
+#+end_src
+
+A policy holds rules only, not the names of other policies. To combine
+policies, name them together on the route, as =(:rate-limit (:burst
+:daily))=.
+
+A bad rule signals an error when you define it. Defining a name again
+replaces it, and routes use the new rules on their next request.
+
+=find-rate-limit= returns a name's rules, or =NIL=. =remove-rate-limit=
+forgets a name.
+
+** Rule keys
+
+| Key        | Value                                                     | Default    |
+|------------+-----------------------------------------------------------+------------|
+| =:limit=   | The most requests, a positive integer                     | required   |
+| =:per=     | The window: seconds, or =:second=, =:minute=, =:hour=, =:day= | required   |
+| =:by=      | Whom to count: =:ip=, =:user=, =:session= or a function   | =:ip=      |
+| =:methods= | Which methods count: =:all=, =:unsafe=, =:post= or a list | =:all=     |
+| =:scope=   | A string. Routes with the same scope share one count      | the route  |
+| =:message= | The text of the 429 page                                  | none       |
+
+** =:by=
+
+| Value      | Counts per                                                      |
+|------------+-----------------------------------------------------------------|
+| =:ip=      | Client address, from =client-address=. IPv6 counts by /64       |
+| =:user=    | Signed-in user. A visitor who isn't signed in counts per address |
+| =:session= | Session. A request without a session counts per address         |
+| FUNCTION   | The value the function returns for the request's env            |
+
+An IPv6 client usually has a whole /64 network to itself. So =:ip=
+counts each IPv6 /64 network as one client. The loopback address =::1=
+counts as itself.
+
+A function, or a symbol that names one, takes the Clack env. Its value
+is the key, printed as a string. =NIL= exempts the request from the
+rule.
+
+#+begin_src lisp
+(defun api-key (env)
+  (gethash "x-api-key" (getf env :headers)))
+
+(shiso:define-rate-limit :api (:limit 100 :per :minute :by api-key))
+#+end_src
+
+A client that drops its cookie gets a new session on each request. Use
+=:ip= or =:user= when a client might try to get around the limit.
+
+** =:methods=
+
+=:unsafe= means POST, PUT, PATCH and DELETE. A HEAD request counts as a
+GET. A request whose method the rule doesn't cover isn't counted.
+
+* =:rate-limit= on routes and modules
+
+A =:rate-limit= option on a module, or on a URL spec, takes any of these
+forms:
+
+| Form                         | Meaning                                       |
+|------------------------------+-----------------------------------------------|
+| =:inherit=                   | On a URL spec only. The module's limit        |
+| =nil=, =:none=               | No limit                                      |
+| =:NAME=                      | A limit from =define-rate-limit=              |
+| =(:NAME . PLIST)=            | That limit, with the plist's keys replacing it |
+| =(:limit 5 :per :minute ...)= | A rule, written in place                     |
+| =((...) :NAME ...)=          | Several rules and names, each in one of the forms above |
+
+#+begin_src lisp
+(shiso:define-module contact
+  (:rate-limit (:limit 60 :per :minute))
+  (:urls ((:GET :POST) "/"       'contact "contact"
+          :rate-limit (:contact-form :limit 3))
+         (:GET         "/thanks" 'thanks  "thanks" :rate-limit nil)))
+#+end_src
+
+Each route has its own count, named by the route's ="module:name"=. A
+rule's =:scope= gives several routes one count.
+
+The check runs before the route's guard and its controller. So these
+things hold:
+
+- A path that matches no route, or that a typed parameter rejects, uses
+  no quota.
+- A 429 never reaches the cache policy, so it is never cached.
+
+An undefined name signals an error at request time, which becomes a
+500 response. A bad rule written in place signals an error when the
+module is defined.
+
+* =too-many-requests=  /condition/
+
+The =http-client-error= for status 429. Its reader =retry-after=
+returns the seconds to wait, or =NIL=. The error pages add the header
+=Retry-After= when the value is a positive integer. This applies to
+HTML pages, HTMX fragments, problem details as JSON, static error files
+and your own =define-error-page 429=.
+
+#+begin_src lisp
+(shiso:abort-with 429 :retry-after 30 :message "Try again in a moment.")
+
+(shiso:define-error-page 429 (c)
+  (format nil "<p>Try again in ~D seconds.</p>" (shiso:retry-after c)))
+#+end_src
+
+=abort-with= warns and ignores =:retry-after= for any status but 429.
+
+* Limits in your own code
+
+** =check-rate-limit=  /function/
+
+#+begin_src lisp
+(shiso:check-rate-limit KEY &key LIMIT PER (CONSUME t) STORE)
+  => allowed-p, remaining, seconds
+#+end_src
+
+Count a hit on =KEY=, a string. =seconds= is the retry-after when the
+hit isn't allowed. With =:consume nil=, it only looks. It always allows
+while =:rate-limit/enabled= is =NIL=.
+
+** =enforce-rate-limit=  /function/
+
+#+begin_src lisp
+(shiso:enforce-rate-limit KEY &key LIMIT PER MESSAGE STORE) => remaining
+#+end_src
+
+Like =check-rate-limit=, but over the limit it signals
+=too-many-requests= with =Retry-After= and =MESSAGE=.
+
+#+begin_src lisp
+(defun export-report (id)
+  (shiso:enforce-rate-limit (format nil "export:~A" (current-user-id))
+                            :limit 3 :per :hour
+                            :message "You can export three reports an hour.")
+  (build-export id))
+#+end_src
+
+** =reset-rate-limit=, =clear-rate-limits=  /functions/
+
+=(reset-rate-limit KEY)= forgets one key's hits. =(clear-rate-limits)=
+forgets every hit in the store.
+
+* =client-address=  /function/
+
+#+begin_src lisp
+(shiso:client-address &optional ENV) => string-or-nil
+#+end_src
+
+The address of the client that made the request, normalized. =ENV=
+defaults to the current request's.
+
+By default, it is the address that connected, =:remote-addr=. Shiso
+ignores forwarding headers, because any client can send them. When the
+connecting address is in =:server/trusted-proxies=, Shiso reads the
+header that =:server/client-ip-header= names. It reads the header from
+right to left and returns the first address that isn't a trusted proxy.
+
+#+begin_example
+X-Forwarded-For: 6.6.6.6, 198.51.100.7, 10.0.0.9
+                 ^ the client's claim  ^ added by your proxy
+#+end_example
+
+With =10.0.0.0/8= trusted, the result is =198.51.100.7=. A client can
+write anything at the left, but not past the proxies that add to the
+right.
+
+Addresses are written one way: =::ffff:127.0.0.1= is =127.0.0.1=, and
+=[2001:DB8:0::1]:443= is =2001:db8::1=.
+
+A request might come from a loopback address that isn't trusted, and
+carry the forwarding header. That is a local proxy, such as nginx,
+that =:server/trusted-proxies= leaves out. Shiso logs one =RATE-LIMIT=
+warning about it, the first time only.
+
+* =address-bucket=  /function/
+
+#+begin_src lisp
+(shiso/rate-limit:address-bucket ADDRESS) => string
+#+end_src
+
+The key that counts =ADDRESS= for a limit. An IPv4 address is itself.
+An IPv6 address is its /64 network: =2001:db8:1:2::7= is
+=2001:db8:1:2::/64=. Use it in a =:by= function of your own to count
+addresses as Shiso does.
+
+* Settings
+
+| Setting                     | Default             | Meaning                                                       |
+|-----------------------------+---------------------+---------------------------------------------------------------|
+| =:rate-limit/enabled=       | =t=                 | Whether Shiso enforces rate limits, the sign-in limits included |
+| =:rate-limit/max-entries=   | =100000=            | The most keys the memory store keeps                          |
+| =:server/trusted-proxies=   | ='()=               | Proxies whose forwarding header Shiso believes                |
+| =:server/client-ip-header=  | ="x-forwarded-for"= | The header a trusted proxy puts the client's address in       |
+
+=:server/trusted-proxies= takes addresses and CIDR networks, such as
+=("127.0.0.1" "10.0.0.0/8" "2001:db8::/32")=. An entry that isn't
+either is refused when settings load. From the environment, separate
+the entries with commas:
+
+#+begin_src sh
+SHISO_SERVER_TRUSTED_PROXIES=127.0.0.1,10.0.0.0/8
+#+end_src
+
+For the limits on failed sign-in attempts, see
+[[file:auth.org][reference: auth]].
+
+* Stores
+
+A store records the hits. =*rate-limit-store*= holds the store that
+Shiso uses. It is a =memory-rate-limit-store= by default.
+
+** =memory-rate-limit-store=  /class/
+
+Keeps hits in this Lisp image's memory, shared by its threads. Its hits
+are lost when the program stops. Each server process has its own.
+
+It forgets keys whose hits have all expired, on every 1,024th
+operation. At =:rate-limit/max-entries= keys, it forgets the keys used
+least recently, down to nine tenths of the cap. No thread runs in the
+background.
+
+** Your own store
+
+To share counts between servers, define a subclass of
+=rate-limit-store= and set =*rate-limit-store*= to an instance. Define
+a method on each of these generic functions:
+
+| Function                            | Does                                                       |
+|-------------------------------------+------------------------------------------------------------|
+| =(store-hit STORE KEY LIMIT WINDOW)= | Records a hit if one is allowed. Returns =allowed-p, remaining, seconds= |
+| =(store-peek STORE KEY LIMIT WINDOW)= | The same values, recording nothing                       |
+| =(store-record STORE KEY LIMIT WINDOW)= | Records an event even over the limit, then peeks      |
+| =(store-reset STORE KEY)=           | Forgets one key                                            |
+| =(store-clear STORE)=               | Forgets every key                                          |
+
+=store-hit-all= checks several limits as one step, and records a hit
+on each only when all allow it. Its default method calls =store-peek=
+and =store-hit=. Define your own method when your store can do this
+atomically.
+
+* In tests
+
+=with-isolated-registries= in Shiso's own tests takes =:rate-limits=.
+It binds a copy of the named limits and a fresh memory store. In your
+own tests, bind =*rate-limit-store*= to a fresh store:
+
+#+begin_src lisp
+(let ((shiso:*rate-limit-store* (make-instance 'shiso:memory-rate-limit-store)))
+  (run-the-test))
+#+end_src
+
+=shiso/rate-limit:*clock*= is a function that returns the time in
+seconds. Bind it to move time without waiting.

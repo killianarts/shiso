@@ -24,6 +24,8 @@
    #:format-decimal
    ;; Logging
    #:write-log
+   ;; Settings
+   #:setting-value
    ;; Registries
    #:define-registry
    ;; Directories and paths
@@ -312,6 +314,14 @@ the fewest digits that read back as the same float."
              (if (find #\. text)
                  (string-right-trim "." (string-right-trim "0" text))
                  text)))))
+
+;;; Settings ------------------------------------------------------------------
+
+(defun setting-value (name default)
+  "The value of setting NAME, or DEFAULT when settings can't be read, as in a
+test that loaded none. An explicit NIL or 0 is kept."
+  (handler-case (settei:setting name)
+    (error () default)))
 
 ;;; Logging -------------------------------------------------------------------
 

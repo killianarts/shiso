@@ -64,6 +64,10 @@ within each section appear in rough priority order.
   Brotli compression in pure Lisp; `shiso/datastar` signals and patches;
   `shiso/htmx` HX-* headers and htmx-ext-sse events; streams on
   Hunchentoot and Woo; CSRF tokens in the `X-CSRF-Token` header
+- **Rate Limiting** -- `define-rate-limit` and a `:rate-limit` option on
+  modules and routes, with exact `Retry-After` headers; limits on failed
+  sign-in attempts per account and per client address; client addresses
+  read safely behind trusted proxies
 
 ## Near-term
 
@@ -82,10 +86,6 @@ within each section appear in rough priority order.
 - Middleware in the standard stack for `Strict-Transport-Security`,
   `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`
 - An optional Content Security Policy
-
-### Rate Limiting
-- A limit on failed login attempts, per account and per client address
-- A rate-limit option on routes, for forms such as signup and contact
 
 ### Pagination
 - A public pagination helper for your own list pages, drawn from the

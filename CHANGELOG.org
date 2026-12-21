@@ -8,6 +8,65 @@ Versions match the =:version= in =shiso.asd= when set; otherwise
 entries are dated by release milestone. Each release opens with its
 highlights; the sections after them list every change.
 
+* Unreleased
+
+Protect your site's forms from bots, and its accounts from password
+guessing.
+
+- *Rate limiting.* Protect signup, contact and login forms from bots and
+  password guessing with =shiso:define-rate-limit=.
+
+** Added
+
+- Rate limits, in =shiso/rate-limit=:
+  - =define-rate-limit= names a limit. A =:rate-limit= option on
+    =define-module= and on a URL spec applies one. A rule has =:limit=,
+    =:per=, =:by= (=:ip=, =:user=, =:session= or a function),
+    =:methods=, =:scope= and =:message=.
+  - Over the limit, a request gets 429 with an exact =Retry-After=. The
+    count is a sliding window, so a client can't send twice the limit
+    across the edge of a window.
+  - The limit is checked before the guard and the controller. A
+    rejected path uses no quota, and a 429 is never cached.
+  - =check-rate-limit=, =enforce-rate-limit=, =reset-rate-limit= and
+    =clear-rate-limits= limit actions in your own code.
+  - =client-address= returns the client's address. It reads a
+    forwarding header only from =:server/trusted-proxies=, from right to
+    left, so a client can't claim another address. An IPv6 client
+    counts as its /64 network. Shiso logs a warning once when a local
+    proxy sends the header but isn't trusted.
+  - Hits are kept in memory, in a =memory-rate-limit-store= with at most
+    =:rate-limit/max-entries= keys. Define a =rate-limit-store= subclass
+    to keep them elsewhere.
+  - New settings: =:rate-limit/enabled=, =:rate-limit/max-entries=,
+    =:server/trusted-proxies= and =:server/client-ip-header=.
+  - See the reference "Rate limiting" and the how-to "Rate-limit routes".
+- Limits on failed sign-in attempts: 5 per email address and 20 per
+  client address, each in 15 minutes. Change them with the
+  =:auth/login-account-limit=, =:auth/login-account-window=,
+  =:auth/login-ip-limit= and =:auth/login-ip-window= settings.
+  =reset-login-attempts= unlocks an account or an address.
+- The condition =too-many-requests= for status 429, with the reader
+  =retry-after=. =abort-with= takes =:retry-after=, and every error page
+  sends it as =Retry-After=.
+
+** Upgrading
+
+1. If a reverse proxy, a load balancer or a CDN stands in front of
+   Shiso, set =:server/trusted-proxies= to its addresses. Otherwise
+   every visitor shares the proxy's address. Twenty failed sign-ins
+   from anyone would then lock everyone out for 15 minutes. The whole
+   site would also share ten sign-ups an hour.
+
+** Changed
+
+- =authenticate= signals =too-many-requests= when an email address or a
+  client address has no attempts left. The built-in =/login= page shows
+  the form again, with status 429. Your own controllers get a 429 page,
+  or problem details for a JSON client.
+- POST =/signup= allows ten sign-ups an hour from one client address.
+  Define =:auth-signup= again to change it.
+
 * 1.0.0 — 2026-12-21
 
 Run a Shiso site in production with less risk, in more than one

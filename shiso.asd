@@ -96,6 +96,10 @@
                  ;; before the changesets and admin that purge.
                  (:file "cache")
                  (:file "cdn")
+                 ;; Rate limits: after errors (the 429 condition); before
+                 ;; routing, whose routes name a limit, and before auth,
+                 ;; which limits failed sign-in attempts.
+                 (:file "rate-limit")
                  ;; Email: after errors, whose log it writes to; before auth,
                  ;; so password resets can send it.
                  (:file "mail")
@@ -225,7 +229,8 @@
                  (:file "sse")
                  (:file "datastar")
                  (:file "htmx")
-                 (:file "compression"))))
+                 (:file "compression")
+                 (:file "rate-limit"))))
   :perform (test-op (o s)
                     (dolist (pkg '(:shiso/t/routes
                                    :shiso/t/modules
@@ -251,6 +256,7 @@
                                    :shiso/t/sse
                                    :shiso/t/datastar
                                    :shiso/t/htmx
-                                   :shiso/t/compression))
+                                   :shiso/t/compression
+                                   :shiso/t/rate-limit))
                       (uiop:symbol-call :lisp-unit2 :run-tests :package pkg))))
 

@@ -152,6 +152,24 @@ needs the absolute URL, make sure your reverse proxy forwards
 =X-Forwarded-Proto=. =shiso:absolute-url= reads the request's URI
 scheme to assemble the URL.
 
+** The client's address
+
+Behind the reverse proxy, every request connects from the proxy's
+address. Rate limits and the sign-in limits would then count all your
+visitors as one client. Trust the proxy, so that Shiso reads the
+client's address from =X-Forwarded-For=:
+
+#+begin_src sh
+SHISO_SERVER_TRUSTED_PROXIES=127.0.0.1
+#+end_src
+
+Trust only proxies you run. Shiso ignores the header on requests from
+anywhere else, so a client can't claim another address. See
+[[file:rate-limit-routes.org][how to rate-limit routes]].
+
+The memory store keeps counts per process. If you run several
+processes, each counts on its own.
+
 * Database
 
 The default scaffold uses SQLite at =db/myapp.db=. That's fine for

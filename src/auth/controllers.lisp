@@ -7,6 +7,7 @@
                     (#:auth-changesets #:shiso/auth/changesets)
                     (#:session #:shiso/auth/session)
                     (#:guards #:shiso/auth/guards)
+                    (#:errors #:shiso/errors)
                     (#:i18n #:shiso/i18n))
   (:import-from #:shiso/auth/components
                 #:ac-auth-page
@@ -29,22 +30,26 @@
 ;;; Pages. The components in components.lisp render the changesets'
 ;;; field contexts.
 
-(defun render-auth-page (title changeset &key action)
+(defun render-auth-page (title changeset &key action (code 200) headers)
   (utils:http-response
    (ah:render-to-string
     (ah:</>
      (ac-auth-page :title title
        (ac-auth-form :changeset changeset
                      :action action
-                     :submit-label title))))))
+                     :submit-label title))))
+   :code code
+   :headers headers))
 
-(defun render-login-page (changeset &key next)
+(defun render-login-page (changeset &key next (code 200) headers)
   (render-auth-page (i18n:translate "auth-sign-in" :default "Sign in")
                     changeset
                     :action (if next
                                 (format nil "/login?next=~A"
                                         (quri:url-encode next :encoding :utf-8))
-                                "/login")))
+                                "/login")
+                    :code code
+                    :headers headers))
 
 (defun render-signup-page (changeset)
   (render-auth-page (i18n:translate "auth-create-account" :default "Create account")
@@ -60,12 +65,24 @@
         (render-login-page (cs:cast 'auth-changesets:login-changeset) :next next)
         (let ((changeset (cs:cast 'auth-changesets:login-changeset
                                   :data (cs:request-params))))
-          (cond
-            ((cs:validate-changeset changeset)
-             (session:login-user (cs:cleaned-value changeset :user))
-             (utils:redirect-response (or next guards:*post-login-redirect*)))
-            (t
-             (render-login-page changeset :next next)))))))
+          (handler-case
+              (cond
+                ((cs:validate-changeset changeset)
+                 (session:login-user (cs:cleaned-value changeset :user))
+                 (utils:redirect-response (or next guards:*post-login-redirect*)))
+                (t
+                 (render-login-page changeset :next next)))
+            ;; Too many failed attempts: the form again, with the reason, as
+            ;; a 429 that says when to try again.
+            (errors:too-many-requests (c)
+              (cs:add-error changeset nil (errors:http-error-message c))
+              (render-login-page changeset
+                                 :next next
+                                 :code 429
+                                 :headers (let ((seconds (errors:retry-after c)))
+                                            (and seconds
+                                                 (list :retry-after
+                                                       (princ-to-string seconds)))))))))))
 
 (defun logout-view ()
   (when (utils:post-request-p)

@@ -11,6 +11,7 @@
    #:effective-module-locale-root
    #:module-guard
    #:module-cache
+   #:module-rate-limit
    #:*module-registry*
    #:register-module
    #:get-module
@@ -31,7 +32,9 @@
    (locale-relative :initarg :locale-relative :reader module-locale-relative :initform nil)
    (guard :initarg :guard :accessor module-guard :initform nil)
    ;; A cache policy spec, as for define-module's :cache option, or NIL.
-   (cache :initarg :cache :accessor module-cache :initform nil)))
+   (cache :initarg :cache :accessor module-cache :initform nil)
+   ;; A rate-limit spec, as for define-module's :rate-limit option, or NIL.
+   (rate-limit :initarg :rate-limit :accessor module-rate-limit :initform nil)))
 
 (defun effective-module-static-root (module)
   "MODULE's static/ directory on this machine, or NIL."

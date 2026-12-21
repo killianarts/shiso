@@ -24,7 +24,8 @@
                 #:authenticatedp
                 #:login-user
                 #:logout-user
-                #:authenticate)
+                #:authenticate
+                #:reset-login-attempts)
   (:import-from #:shiso/auth/guards
                 #:check-guard
                 #:with-guard
@@ -68,6 +69,7 @@
    #:login-user
    #:logout-user
    #:authenticate
+   #:reset-login-attempts
    ;; Guards
    #:check-guard
    #:with-guard

@@ -4,6 +4,7 @@
                     (#:errors #:shiso/errors)
                     (#:timing #:shiso/timing)
                     (#:cache #:shiso/cache)
+                    (#:rate-limit #:shiso/rate-limit)
                     (#:internal #:shiso/internal))
   (:export
    ;; Typed route parameters
@@ -279,33 +280,40 @@ ran is marked: a guard's rejection never is."
                        (if spec (cache:resolve-cache-policy spec) :none)))
 
 (defun make-endpoint (fn param-keys &key converters regexp label routes
-                                      (guard :inherit) (cache :inherit))
+                                      (guard :inherit) (cache :inherit)
+                                      (rate-limit :inherit) rate-limit-scope)
   "The MyWay handler for controller FN: calls it with the route's parameters,
 converted when typed, or with a regex route's captures. LABEL,
 \"module:name\", goes in the request's access-log line. GUARD protects the
 route; :INHERIT, the default, means the guard of the module that owns ROUTES,
 read on each request. CACHE is the route's cache policy, in the same way:
-:INHERIT means the module's, NIL none."
+:INHERIT means the module's, NIL none. RATE-LIMIT is the route's rate limit,
+in the same way, counted under RATE-LIMIT-SCOPE. It is checked before the
+guard and the controller. A request over the limit gets a 429, which is never
+marked cacheable."
   (let ((fn (if (functionp fn)
                 (let ((name (nth-value 2 (function-lambda-expression fn))))
                   (if (symbolp name) name fn))
                 fn)))
-    (flet ((run (arguments)
-             (timing:note-route label)
-             (call-guarded
-              (if (eq guard :inherit)
-                  (let ((module (and routes (routes-module routes))))
-                    (and module (modules:module-guard module)))
-                  guard)
-              (let ((spec (if (eq cache :inherit)
-                              (let ((module (and routes (routes-module routes))))
-                                (and module (modules:module-cache module)))
-                              cache)))
-                ;; Even with no policy, a controller's own :cache needs the
-                ;; route's label.
-                (lambda (&rest arguments)
-                  (call-cached spec label fn arguments)))
-              arguments)))
+    (labels ((inherit (spec reader)
+               ;; SPEC, or with :INHERIT, the owning module's, read now.
+               (if (eq spec :inherit)
+                   (let ((module (and routes (routes-module routes))))
+                     (and module (funcall reader module)))
+                   spec))
+             (run (arguments)
+               (timing:note-route label)
+               (or
+                (rate-limit:check-route-rate-limit
+                 (inherit rate-limit #'modules:module-rate-limit) rate-limit-scope)
+                (call-guarded
+                 (inherit guard #'modules:module-guard)
+                 (let ((spec (inherit cache #'modules:module-cache)))
+                   ;; Even with no policy, a controller's own :cache needs the
+                   ;; route's label.
+                   (lambda (&rest arguments)
+                     (call-cached spec label fn arguments)))
+                 arguments))))
       (cond
         (regexp
          (lambda (params)
@@ -362,20 +370,27 @@ name is \"ADMIN:USERS\")."
     (string (intern (string-upcase name) :keyword))))
 
 (defun define-route (method routing-rule &key controller name (regexp nil) (routes *routes*)
-                                              module (guard :inherit) (cache :inherit))
+                                              module (guard :inherit) (cache :inherit)
+                                              (rate-limit :inherit))
   "Register ROUTING-RULE on ROUTES (default `*routes*').
 NAME is stored as a MyWay route name keyword (see `coerce-route-name').
 MODULE, a string, names the route \"module:name\" in the access log.
 GUARD is a guard spec such as (:require :login), or NIL for none. :INHERIT,
 the default, means the guard of the module that owns ROUTES. CACHE is the
 route's cache policy (see `define-module'), and :INHERIT the module's.
+RATE-LIMIT is the route's rate limit (see `define-module'), and :INHERIT the
+module's.
 Module routes should use a short name unique within that module's
 mapper (e.g. \"index\"); reverse URLs with `shiso:url' as
 \"module:index\". Global `define-routes' may use a unique dotted name
 on the shared mapper."
+  (rate-limit:validate-rate-limit-spec rate-limit)
   (multiple-value-bind (rule converters)
       (if regexp (values routing-rule nil) (parse-typed-path routing-rule))
-    (let ((param-keys (unless regexp
+    (let* ((label (cond ((and module name)
+                         (format nil "~A:~(~A~)" module name))
+                        (name (format nil "~(~A~)" name))))
+           (param-keys (unless regexp
                         (myway.rule::rule-param-keys (myway.rule::make-rule rule))))
           (name-kw (coerce-route-name name))
           (mapper (routes-mapper routes)))
@@ -385,9 +400,13 @@ on the shared mapper."
                                            :converters converters :regexp regexp
                                            :routes routes :guard guard
                                            :cache cache
-                                           :label (cond ((and module name)
-                                                         (format nil "~A:~(~A~)" module name))
-                                                        (name (format nil "~(~A~)" name))))
+                                           :rate-limit rate-limit
+                                           ;; An unnamed route counts under
+                                           ;; its pattern.
+                                           :rate-limit-scope
+                                           (or label (format nil "~@[~A:~]~A"
+                                                             module routing-rule))
+                                           :label label)
                             :method method
                             :name name-kw
                             :regexp regexp)
@@ -451,7 +470,7 @@ Usage:
     (:urls (:GET         \"/\"       'controllers:index  \"index\")
            ((:GET :POST) \"/create\" 'controllers:create \"create\")))
 
-Each URL spec is (METHOD PATH CONTROLLER NAME &key GUARD CACHE).
+Each URL spec is (METHOD PATH CONTROLLER NAME &key GUARD CACHE RATE-LIMIT).
 METHOD can be a keyword or a list of keywords.
 Routes are registered with their original paths on the module's own
 mapper under the short NAME (e.g. :INDEX). Reverse with
@@ -473,6 +492,18 @@ such as (:page :tags (\"magazine\")); :no-store, :private or :none; or a plist
 such as (:public :max-age 60). :CACHE NIL or :NONE gives a route no policy.
 Without the option, a route sends no cache headers. See `shiso/cache'.
 
+A :rate-limit option limits how often one client may call each route in the
+module, and a URL spec's own :RATE-LIMIT replaces it for that route. A limit
+is a name from `define-rate-limit', such as :contact-form; a name with keys
+that replace its own, such as (:contact-form :limit 3); a rule such as
+(:limit 5 :per :minute :methods :post); or a list of rules. :RATE-LIMIT NIL or
+:NONE gives a route no limit. Routes in the module share no count unless a
+rule gives the same :SCOPE. See `shiso/rate-limit'.
+
+  (define-module contact
+    (:urls ((:GET :POST) \"/\" 'contact \"contact\"
+            :rate-limit (:limit 5 :per :hour :methods :post))))
+
   (define-module magazine
     (:cache (:page :tags (\"magazine\")))
     (:urls (:GET \"/\" 'index \"index\")
@@ -490,6 +521,8 @@ paths, relative to the project's root, under the current directory.
          (urls (cdr (assoc :urls options)))
          (guard (cadr (assoc :guard options)))
          (cache (cadr (assoc :cache options)))
+         (rate-limit (rate-limit:validate-rate-limit-spec
+                      (cadr (assoc :rate-limit options))))
          (module-routes-var (gensym "MODULE-ROUTES"))
          ;; Detect static directory at compile time
          (source-path (or *compile-file-pathname* *load-pathname*))
@@ -512,7 +545,8 @@ paths, relative to the project's root, under the current directory.
          ,@(loop for url-spec in urls
                  append
                  (destructuring-bind (method path controller route-name
-                                      &key (guard :inherit) (cache :inherit))
+                                      &key (guard :inherit) (cache :inherit)
+                                        (rate-limit :inherit))
                      url-spec
                    (let* ((controller-symbol (to-symbol-form controller))
                           (methods (if (listp method) method (list method))))
@@ -525,7 +559,9 @@ paths, relative to the project's root, under the current directory.
                                       ,@(unless (eq guard :inherit)
                                           `(:guard ',guard))
                                       ,@(unless (eq cache :inherit)
-                                          `(:cache ',cache)))))))
+                                          `(:cache ',cache))
+                                      ,@(unless (eq rate-limit :inherit)
+                                          `(:rate-limit ',rate-limit)))))))
          (modules:register-module ,module-keyword
                           (make-instance 'modules:module
                                          :routes ,module-routes-var
@@ -537,7 +573,8 @@ paths, relative to the project's root, under the current directory.
                                          :static-relative ,static-relative
                                          :locale-relative ,locale-relative
                                          :guard ',guard
-                                         :cache ',cache)))
+                                         :cache ',cache
+                                         :rate-limit ',rate-limit)))
        ',name)))
 
 (defmacro define-application (name () &body options)
