@@ -77,8 +77,57 @@ language, and send email from it.
 - *Caching.* Serve public pages from a CDN and keep them fresh. Declare
   how long a page may be cached with =shiso:define-cache-policy=, and
   Shiso purges Cloudflare when your content changes.
+# TODO(maintainer): confirm the value of this highlight before release.
+- *Real-time pages.* Push changes to every open page as they happen,
+  with Datastar or HTMX, on Hunchentoot or Woo. Publish an update to a
+  topic with =shiso/sse:publish=.
 
 ** Added
+
+- Server-sent events, in =shiso/sse=:
+  - =with-stream= returns a response that stays open while you send
+    events on it from any thread. =send-event=, =send-raw=,
+    =send-comment= and =close-stream= are safe to call from any thread.
+  - =subscribe= opens a stream subscribed to a topic, and =publish= and
+    =publish-event= send one event to every subscribed stream.
+    =make-broker= keeps a set of topics apart.
+  - =format-event=, =format-comment= and =sse-response= write the wire
+    format. An =event= or =id= with a line break signals an error.
+  - Every open stream gets a comment each =:sse/ping-seconds=. A stream
+    that queues more than =:sse/max-queued-events= events is closed.
+  - Streams work on Hunchentoot and on Woo. On Woo they never block the
+    event loop.
+  - Optional zstd and Brotli compression, in pure Lisp, flushed after
+    each event. See the =:sse/compression= setting.
+  - See the reference "Server-sent events" and the how-to "Stream
+    updates with Datastar and HTMX".
+- Datastar, in =shiso/datastar=:
+  - =read-signals=, =read-signal= and =with-signals= read the signals a
+    request sends. Malformed signals get a 400 page.
+  - =format-patch-elements=, =format-patch-signals= and
+    =format-execute-script= write Datastar 1.x events.
+  - =datastar-response= answers with events. =patch-elements=,
+    =patch-signals= and =execute-script= send them on a stream, and
+    =publish-elements=, =publish-signals= and =publish-script= send
+    them to a topic.
+- HTMX, in =shiso/htmx=:
+  - =htmx-request-p=, =htmx-boosted-p=, =htmx-target= and other
+    functions read the request's =HX-*= headers.
+  - =htmx-response= sets =HX-*= response headers, such as
+    =HX-Trigger= and =HX-Push-Url=, and =Vary: HX-Request=.
+  - =htmx-redirect=, =htmx-refresh= and =htmx-stop-polling=, which
+    answers with status 286.
+  - =format-sse-event=, =send-event=, =publish-event= and =close-sse=
+    stream events to the htmx-ext-sse extension.
+- =shiso:ac-csrf-meta= renders the CSRF token in a
+  =<meta name="csrf-token">= tag, for Datastar and HTMX requests.
+- =shiso/server:wrap-csrf=, Shiso's CSRF check. It accepts the token in
+  the =X-CSRF-Token= header or the =_csrf_token= field of a form or
+  JSON body, and compares it in constant time.
+- The =:sse/= settings: =ping-seconds=, =max-queued-events=,
+  =compression=, =compression-window-bits= and
+  =compression-min-bytes=.
+- Status 286 has its reason phrase, "Stop Polling", on every server.
 
 - Cache policies, in =shiso/cache=:
   - =define-cache-policy= names a policy, such as
@@ -402,6 +451,11 @@ language, and send email from it.
 
 ** Fixed
 
+- A streaming response that set the session cookie lost its streaming
+  shape, so the server sent nothing. Streaming responses now set the
+  cookie and stream.
+- Woo couldn't write a streaming response from another thread. Shiso's
+  vendored Woo now hands each write to the socket's event loop.
 - =collect-static= no longer copies =.DS_Store= files. They went into
   the static directory and, with =--hash=, into =staticfiles.json=.
 
@@ -568,6 +622,13 @@ language, and send email from it.
 
 ** Changed
 
+- =wrap-app= checks CSRF tokens with =shiso/server:wrap-csrf= in place
+  of Lack's CSRF middleware. Tokens stay in the same session key, so
+  =csrf-token-value= and =ac-csrf-input= work as before.
+- Live reload streams over =shiso/sse=. It now works on Woo too, and
+  sends =Content-Type: text/event-stream; charset=utf-8=.
+- =shiso:stop= closes every open event stream before it stops the
+  server.
 - The static-file middleware sends =Cache-Control=. A content-hashed
   name gets =public, max-age=31536000, immutable=, and any other name
   gets =no-cache=. A reverse proxy that serves =/static/= itself is not

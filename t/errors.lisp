@@ -552,6 +552,171 @@ and then invokes RESTART, as a developer in SLY would."
       (assert-true (search "lack.session=" (header r :set-cookie)))
       (assert-eql 1 (session-count)))))
 
+;;; Shiso's CSRF middleware -------------------------------------------------------------------------
+
+(defun csrf-guarded (&optional (handler (lambda (env) (declare (ignore env))
+                                          '(200 (:content-type "text/plain") ("ok")))))
+  (errors:wrap-http-errors (server:wrap-csrf handler)))
+
+(defun csrf-env (method &key header body (content-type "application/x-www-form-urlencoded")
+                             (token "the-token"))
+  (let ((session (make-hash-table :test 'equal)))
+    (when token (setf (gethash "_csrf_token" session) token))
+    (th:make-test-env "/act" :method method :session session :body body
+                             :content-type content-type
+                             :headers (and header (list "x-csrf-token" header)))))
+
+(define-test csrf-lets-safe-methods-through ()
+  (with-error-state
+    (assert-eql 200 (status (funcall (csrf-guarded) (csrf-env :get :token nil))))))
+
+(define-test csrf-accepts-the-token-in-the-header ()
+  (with-error-state
+    (dolist (method '(:post :put :patch :delete))
+      (assert-eql 200 (status (funcall (csrf-guarded) (csrf-env method :header "the-token")))
+                  method))))
+
+(define-test csrf-accepts-the-token-in-the-form-body ()
+  (with-error-state
+    (assert-eql 200 (status (funcall (csrf-guarded)
+                                     (csrf-env :post :body "_csrf_token=the-token&a=1"))))))
+
+(define-test csrf-accepts-the-token-in-a-json-body ()
+  (with-error-state
+    (assert-eql 200 (status (funcall (csrf-guarded)
+                                     (csrf-env :post :body "{\"_csrf_token\":\"the-token\"}"
+                                                     :content-type "application/json"))))))
+
+(define-test csrf-rejects-a-missing-or-wrong-token ()
+  (with-error-state
+    (assert-eql 400 (status (funcall (csrf-guarded) (csrf-env :post))))
+    (assert-eql 400 (status (funcall (csrf-guarded) (csrf-env :post :header "wrong"))))
+    (assert-eql 400 (status (funcall (csrf-guarded) (csrf-env :post :header "the-toke"))))
+    (assert-eql 400 (status (funcall (csrf-guarded)
+                                     (csrf-env :post :body "_csrf_token=wrong"))))
+    ;; A session without a token accepts no token at all.
+    (assert-eql 400 (status (funcall (csrf-guarded) (csrf-env :post :header "" :token nil))))
+    (assert-eql 400 (status (funcall (csrf-guarded) (csrf-env :post :header "x" :token nil))))))
+
+(define-test csrf-rejects-a-body-that-does-not-parse ()
+  ;; A 400, not a 500: a body that doesn't parse holds no token.
+  (with-error-state
+    (assert-eql 400 (status (funcall (csrf-guarded)
+                                     (csrf-env :post :body "{\"_csrf_token\": "
+                                                     :content-type "application/json"))))
+    (assert-eql 400 (status (funcall (csrf-guarded)
+                                     (csrf-env :post :body "not multipart"
+                                                     :content-type "multipart/form-data; boundary=x"))))
+    (assert-eql 200 (status (funcall (csrf-guarded)
+                                     (csrf-env :post :header "the-token" :body "{"
+                                                     :content-type "application/json")))
+                "with the header, Shiso never reads the body")))
+
+(define-test csrf-header-wins-over-the-body ()
+  (with-error-state
+    (assert-eql 400 (status (funcall (csrf-guarded)
+                                     (csrf-env :post :header "wrong"
+                                                     :body "_csrf_token=the-token"))))))
+
+(define-test csrf-keeps-lack-csrf-token-working ()
+  (with-error-state
+    (let ((token nil))
+      (funcall (csrf-guarded (lambda (env)
+                               (setf token (lack/middleware/csrf:csrf-token
+                                            (getf env :lack.session)))
+                               '(200 () ("ok"))))
+               (csrf-env :get))
+      (assert-equal "the-token" token))))
+
+(define-test csrf-token-value-makes-a-token-outside-the-middleware ()
+  (let* ((session (make-hash-table :test 'equal))
+         (env (th:make-test-env "/" :session session)))
+    (th:with-request-env (env)
+      (let ((token (shiso:csrf-token-value)))
+        (assert-true (stringp token))
+        (assert-equal token (gethash "_csrf_token" session))
+        (assert-equal token (shiso:csrf-token-value))))))
+
+(define-test csrf-meta-renders-the-token ()
+  (let* ((session (make-hash-table :test 'equal))
+         (env (th:make-test-env "/" :session session)))
+    (assert-equal "" (almighty-html:render-to-string (shiso:ac-csrf-meta)))
+    (th:with-request-env (env)
+      (let ((html (almighty-html:render-to-string (shiso:ac-csrf-meta))))
+        (assert-true (search "name=\"csrf-token\"" html))
+        (assert-true (search (gethash "_csrf_token" session) html))))))
+
+;;; Streaming responses through the session middleware ----------------------------------------------
+
+(defun open-streaming (response)
+  "Call the streaming RESPONSE with a responder. Return what the responder was
+given and what it returned."
+  (let ((head nil) (writer nil))
+    (funcall response (lambda (h)
+                        (setf head h
+                              writer (and (= (length h) 2)
+                                          (lambda (&rest args) (declare (ignore args)) t)))
+                        writer))
+    (values head writer)))
+
+(define-test a-streaming-response-that-sets-the-cookie-keeps-its-shape ()
+  ;; Lack's cookie state turns (status headers) into (status headers nil),
+  ;; which Woo and Hunchentoot both send as an empty, finished response.
+  (with-memory-db
+    (let ((response (funcall (session-app
+                              (lambda (env)
+                                (lack/middleware/csrf:csrf-token (getf env :lack.session))
+                                (lambda (responder)
+                                  (funcall responder '(200 (:content-type "text/event-stream"))))))
+                             (make-env :get "/stream"))))
+      (assert-true (functionp response))
+      (multiple-value-bind (head writer) (open-streaming response)
+        (assert-eql 2 (length head))
+        (assert-eql 200 (first head))
+        (assert-true (search "lack.session=" (getf (second head) :set-cookie)))
+        (assert-true writer)))))
+
+(define-test a-streaming-post-with-the-csrf-header-gets-a-writer ()
+  ;; The whole stack: a session that holds a CSRF token, a POST that sends it
+  ;; in X-CSRF-Token, and a streaming answer.
+  (with-memory-db
+    (let* ((app (session-app (lambda (env)
+                               (declare (ignore env))
+                               (lambda (responder)
+                                 (funcall responder '(200 (:content-type "text/event-stream")))))))
+           (first-response (funcall (session-app
+                                     (lambda (env)
+                                       (lack/middleware/csrf:csrf-token (getf env :lack.session))
+                                       '(200 (:content-type "text/html") ("form"))))
+                                    (make-env :get "/")))
+           (cookie (header first-response :set-cookie))
+           (sid (subseq cookie (1+ (position #\= cookie)) (position #\; cookie)))
+           (token (gethash "_csrf_token"
+                           (lack/session/store:fetch-session (shiso/auth/session:make-store) sid))))
+      (assert-true token)
+      (let ((response (funcall app (make-env :post "/stream"
+                                             :headers (list "cookie" (format nil "lack.session=~A" sid)
+                                                            "x-csrf-token" token)))))
+        (assert-true (functionp response))
+        (multiple-value-bind (head writer) (open-streaming response)
+          (assert-eql 200 (first head))
+          (assert-true writer)))
+      (assert-eql 400 (status (funcall app (make-env :post "/stream"
+                                                     :headers (list "cookie" (format nil "lack.session=~A" sid)
+                                                                    "x-csrf-token" "wrong"))))))))
+
+;;; HTTP 286 -----------------------------------------------------------------------------------------
+
+(define-test status-286-has-a-reason-phrase ()
+  (assert-equal "Stop Polling" (shiso:reason-phrase 286)))
+
+(define-test woo-gets-a-status-line-for-286 ()
+  (let ((table (symbol-value (find-symbol "*STATUS-LINE*" "WOO.RESPONSE"))))
+    (server::ensure-woo-status-lines)
+    (assert-true (gethash 286 table))
+    (assert-true (search "286 Stop Polling"
+                         (trivial-utf-8:utf-8-bytes-to-string (gethash 286 table))))))
+
 ;;; Logging details ---------------------------------------------------------------------------------
 
 (define-test backtraces-start-at-the-signal ()

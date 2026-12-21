@@ -38,6 +38,8 @@ Goal-driven recipes. Skim by title until one matches your problem.
 - [[file:how-to/mount-a-module-under-a-prefix.org][Mount a module under a URL prefix]]
 - [[file:how-to/serve-static-files.org][Serve static files]]
 - [[file:how-to/reload-the-browser-when-you-compile.org][Reload the browser when you compile]]
+- [[file:how-to/stream-updates-with-datastar-and-htmx.org][Stream updates with Datastar and HTMX]] — server-sent events, topics,
+  CSRF headers and compressed streams
 - [[file:how-to/add-middleware.org][Add middleware]] — response headers, blocked requests and Lack's
   middlewares
 - [[file:how-to/add-a-sitemap.org][Add a sitemap]] — list your pages for search engines
@@ -73,6 +75,11 @@ parameter shapes, return values, and one-line examples.
 - [[file:reference/i18n.org][i18n]] — =translate=, catalogs, locale middleware
 - [[file:reference/sitemaps.org][sitemaps]] — =define-sitemap=, =/sitemap.xml=
 - [[file:reference/mail.org][mail]] — =send-mail=, backends, the outbox, =:email/= settings
+- [[file:reference/sse.org][sse]] — =with-stream=, =subscribe=, =publish=, compression, the
+  =:sse/= settings
+- [[file:reference/datastar.org][datastar]] — =read-signals=, =patch-elements=, =patch-signals=,
+  =datastar-response=
+- [[file:reference/htmx.org][htmx]] — =htmx-request-p=, =htmx-response=, HX-* headers, htmx-ext-sse
 - [[file:reference/caching.org][caching]] — =define-cache-policy=, =:cache=, =purge-cdn=, the
   =:cdn/= settings
 - [[file:reference/uploads.org][uploads]] — =request-file=, file validators, storage backends,

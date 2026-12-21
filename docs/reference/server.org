@@ -90,9 +90,9 @@ session and CSRF middleware. See [[file:../how-to/measure-request-time.org][how 
 The session middleware must precede CSRF so the CSRF layer can
 read the session from the env. Locale sits between them so a
 future session-stored locale could be read without reordering;
-v1 uses the =shiso_language= cookie. Session and CSRF are invoked
-through Lack's =*lack-middleware-session*= /
-=*lack-middleware-csrf*=. Locale is =shiso/i18n:wrap-locale=.
+v1 uses the =shiso_language= cookie. Session is Lack's
+=*lack-middleware-session*=, CSRF is =shiso/server:wrap-csrf=, and
+locale is =shiso/i18n:wrap-locale=.
 
 See [[file:i18n.org][i18n]] for negotiation order and the
 =shiso-i18n= module.
@@ -135,9 +135,29 @@ written to the =shiso_session= table; the cookie name is
 
 ** CSRF middleware (installed by =wrap-app=)
 
-Lack's =lack/middleware/csrf=. Rejects POST/PUT/DELETE/PATCH
-requests that don't include a valid =_csrf_token= (in body or
-=X-CSRF-Token= header). Safe methods (GET/HEAD/OPTIONS) bypass.
+=shiso/server:wrap-csrf= rejects a POST, PUT, PATCH or DELETE request
+that lacks the session's CSRF token. Other methods, such as GET, HEAD
+and OPTIONS, pass unchecked.
+
+The request may send the token in two places:
+
+- The =X-CSRF-Token= header. Datastar and HTMX requests use it. When
+  the header is present, Shiso checks it alone.
+- The =_csrf_token= body field, from a form or a JSON object.
+
+Shiso compares the tokens in constant time. A request without a
+matching token gets a 400 page.
+
+#+begin_src lisp
+(shiso/server:wrap-csrf app &key (block-app 'csrf-failed)) => app
+shiso/server:*csrf-header* ; "x-csrf-token"
+#+end_src
+
+=BLOCK-APP= is the Clack app that answers a rejected request. The token
+is the one Lack's CSRF middleware keeps in the session, so
+=lack/middleware/csrf:csrf-token= and =shiso:csrf-token-value= return
+it. Render it with =shiso:ac-csrf-input= in a form, or with
+=shiso:ac-csrf-meta= in the page's head for Datastar and HTMX.
 
 ** Request transaction (installed by =wrap-app=)
 
@@ -149,6 +169,8 @@ and deletes the files the request stored.
 * See also
 
 - [[file:auth.org][Reference: auth]] — session store factory, CSRF token API.
+- [[file:sse.org][Reference: server-sent events]] — =shiso:stop= closes every open
+  stream first.
 - [[file:uploads.org][Reference: uploads]] — the size limit, the multipart reader and storage.
 - [[file:caching.org][Reference: caching]] — cache headers and CDN purges.
 - [[../explanation/request-lifecycle.org][Explanation: the request lifecycle]]

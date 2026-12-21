@@ -330,7 +330,8 @@ BACKTRACE. Never the env: it holds the session cookie and CSRF token."
 ;;; Rendering
 
 (defparameter +reason-phrases+
-  '((400 . "Bad Request") (401 . "Unauthorized") (402 . "Payment Required")
+  '((286 . "Stop Polling")
+    (400 . "Bad Request") (401 . "Unauthorized") (402 . "Payment Required")
     (403 . "Forbidden") (404 . "Not Found") (405 . "Method Not Allowed")
     (406 . "Not Acceptable") (408 . "Request Timeout") (409 . "Conflict")
     (410 . "Gone") (411 . "Length Required") (412 . "Precondition Failed")

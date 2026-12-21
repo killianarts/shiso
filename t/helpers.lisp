@@ -136,7 +136,10 @@ MULTIPART is a list of parts, as for MULTIPART-BODY, sent as a multipart
 body through WRAP-UPLOADS, as a program reads it."
   (let* ((app (lambda (env)
                 (lack/component:call (shiso:get-module name) env)))
-         (guarded (funcall lack/middleware/csrf:*lack-middleware-csrf* app)))
+         (guarded (shiso/server:wrap-csrf
+                   app :block-app (lambda (env)
+                                    (declare (ignore env))
+                                    '(400 (:content-type "text/plain") ("Bad CSRF token"))))))
     (if multipart
         (multiple-value-bind (body type) (multipart-body multipart)
           (funcall (shiso/uploads:wrap-uploads guarded)

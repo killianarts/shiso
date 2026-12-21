@@ -22,6 +22,7 @@
    #:redirect-response
    #:current-session-hash
    #:csrf-token-value
+   #:*csrf-key*
    #:text-response
    #:json-response
    #:xml-response
@@ -90,9 +91,17 @@ redirect loops."
 (defun current-session-hash ()
   (getf (req:request-env requests:*request*) :lack.session))
 
+(defparameter *csrf-key* "_csrf_token"
+  "The session key that holds the CSRF token, and the name of the form field
+that carries it.")
+
 (defun csrf-token-value ()
+  "The current session's CSRF token, made and stored on first use. NIL
+outside a request with a session."
   (let ((s (current-session-hash)))
-    (when s (csrf:csrf-token s))))
+    (when s
+      (let ((csrf::*csrf-session-key* *csrf-key*))
+        (csrf:csrf-token s)))))
 
 (macrolet ((define-response-type (name content-type documentation)
              `(defun ,name (body &key (code 200) (headers nil))

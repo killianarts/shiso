@@ -1,0 +1,308 @@
+#+TITLE: Reference: server-sent events
+#+OPTIONS: toc:2 num:nil
+
+Package: =shiso/sse=. Server-sent events (SSE) let a server push text
+to the browser over one long HTTP response. The browser reads them with
+=EventSource=, Datastar or the htmx-ext-sse extension.
+
+The package has three parts:
+
+- The wire format: =format-event=, =format-comment= and =sse-response=.
+- Streams: a response that stays open while you send events on it.
+- Topics: a broker that sends one event to every stream subscribed to a
+  topic.
+
+[[file:datastar.org][shiso/datastar]], [[file:htmx.org][shiso/htmx]] and live reload build on it.
+
+Recipe: [[file:../how-to/stream-updates-with-datastar-and-htmx.org][how to stream updates with Datastar and HTMX]].
+
+The package shadows =cl:stream=. Refer to its symbols with a prefix,
+such as =shiso/sse:with-stream=, or give it a local nickname:
+
+#+begin_src lisp
+(defpackage #:myapp/live
+  (:use #:cl)
+  (:local-nicknames (#:sse #:shiso/sse)))
+#+end_src
+
+* The wire format
+
+** =format-event=  /function/
+
+#+begin_src lisp
+(shiso/sse:format-event &key data event id retry) => string
+#+end_src
+
+Return one event in the wire format, ended by a blank line.
+
+- =DATA= becomes one =data:= line for each of its lines. Shiso splits it
+  at CRLF, LF and CR. A value that isn't a string is printed with
+  =princ=.
+- =EVENT= names the event. A browser's =EventSource= fires it as an
+  event of that name.
+- =ID= sets the browser's last event ID. The browser sends it back in
+  =Last-Event-ID= when it reconnects.
+- =RETRY= sets the reconnection delay in milliseconds.
+
+=EVENT= and =ID= can't contain line breaks or NUL. Either one signals an
+error, so a value from a user can't start a second event.
+
+#+begin_src lisp
+(shiso/sse:format-event :event "greeting" :data (format nil "hello~%world"))
+;; => "event: greeting
+;;     data: hello
+;;     data: world
+;;
+;;     "
+#+end_src
+
+** =format-comment=  /function/
+
+#+begin_src lisp
+(shiso/sse:format-comment text) => string
+#+end_src
+
+Return a comment, which the browser ignores. A comment keeps a quiet
+stream open through proxies. Shiso sends one on every open stream every
+=:sse/ping-seconds=.
+
+** =sse-response=  /function/
+
+#+begin_src lisp
+(shiso/sse:sse-response events &key (code 200) headers (compression :auto))
+  => response
+#+end_src
+
+Return a whole response of =EVENTS=, a list of strings in the wire
+format. The response ends after the last event. Use it when you have
+every event when the controller returns.
+
+=HEADERS= is a plist added to the response's headers, and wins over
+Shiso's own. =COMPRESSION= is described in [[*Compression][Compression]]. A response
+shorter than =:sse/compression-min-bytes= is never compressed.
+
+* Streams
+
+A stream is a response that stays open. You send events on it from any
+thread, at any time, until it closes. It closes when you close it, when
+the browser goes away, or when =shiso:stop= stops the server.
+
+** =with-stream=  /macro/
+
+#+begin_src lisp
+(shiso/sse:with-stream (var &key headers (compression :auto) on-close env broker)
+  body...)
+  => response
+#+end_src
+
+Return a response that opens a stream. When the server sends the
+response, =BODY= runs with =VAR= bound to the new stream.
+
+#+begin_src lisp
+(defun clock ()
+  (shiso/sse:with-stream (stream)
+    (bt2:make-thread
+     (lambda ()
+       (loop while (shiso/sse:send-event stream :data (get-universal-time))
+             do (sleep 1))))))
+#+end_src
+
+- =BODY= runs after the controller returns. It sees the request's
+  =shiso:*request*= and locale.
+- A POST, PUT, PATCH or DELETE request has already committed its
+  database transaction when =BODY= runs.
+- =ON-CLOSE= is a function of the stream. Shiso calls it once, when the
+  stream closes for any reason.
+- =ENV= defaults to the current request's env.
+- =BROKER= defaults to =*broker*=. See [[*Topics][Topics]].
+- An error in =BODY= is logged, and closes the stream.
+
+How the server holds a stream:
+
+- *Hunchentoot* serves the stream on the request's thread. That thread
+  writes what other threads send, until the stream closes.
+- *Woo* returns at once. Its event loop writes what other threads send,
+  without blocking. Keep =BODY= short on Woo: it runs on the event loop.
+  Start a thread for a long-lived producer, or publish to a topic.
+
+Woo streams need the cross-thread dispatch in Shiso's vendored Woo. A
+Woo without it answers 204, which tells =EventSource= not to retry, and
+logs a line.
+
+** =open-stream=  /function/
+
+#+begin_src lisp
+(shiso/sse:open-stream fn &key headers (compression :auto) on-close env broker)
+  => response
+#+end_src
+
+The function behind =with-stream=. =FN= is a function of the stream.
+
+** Sending
+
+#+begin_src lisp
+(shiso/sse:send-event stream &key data event id retry) => boolean
+(shiso/sse:send-raw stream text) => boolean
+(shiso/sse:send-comment stream text) => boolean
+(shiso/sse:close-stream stream) => boolean
+#+end_src
+
+- =send-event= sends one event. Its keywords are =format-event='s.
+- =send-raw= sends =TEXT=, which is already in the wire format.
+- =send-comment= sends a comment.
+- =close-stream= sends what the stream queued, then ends the response.
+
+Each returns true when the stream took the text, and =NIL= when the
+stream is closed. Every function is safe to call from any thread.
+
+** Inspecting a stream
+
+#+begin_src lisp
+(shiso/sse:stream-open-p stream) => boolean
+(shiso/sse:stream-encoding stream) => :zstd, :brotli or nil
+(shiso/sse:wait-until-closed stream &optional timeout) => boolean
+#+end_src
+
+=wait-until-closed= waits until the stream closes, or for =TIMEOUT=
+seconds. It returns true when the stream is closed.
+
+** Slow clients
+
+Each stream queues what it hasn't written yet. When a stream queues
+more than =:sse/max-queued-events= events, Shiso closes it and logs a
+line. On Woo, Shiso also closes a stream whose socket holds more than
+1 MiB that the client hasn't read. A browser reconnects on its own, so
+a slow client loses events but never slows the others.
+
+* Topics
+
+A topic is any value that =equal= compares, such as ="news"= or
+=(:board 7)=. A stream can subscribe to many topics.
+
+** =subscribe=  /function/
+
+#+begin_src lisp
+(shiso/sse:subscribe topic &key headers (compression :auto) on-connect
+                               on-disconnect initial-events broker env)
+  => response
+#+end_src
+
+Return a response that opens a stream subscribed to =TOPIC=. The
+stream first sends =INITIAL-EVENTS=, a list of strings in the wire
+format. Then Shiso calls =ON-CONNECT= with the stream. Shiso calls
+=ON-DISCONNECT= with the stream when it closes.
+
+#+begin_src lisp
+(defun board-events (id-str)
+  (shiso/sse:subscribe (list :board (parse-integer id-str))))
+#+end_src
+
+** =publish=  /function/
+
+#+begin_src lisp
+(shiso/sse:publish topic payload &key broker) => count
+(shiso/sse:publish-event topic &key data event id retry broker) => count
+#+end_src
+
+Send =PAYLOAD=, a string in the wire format, to every stream subscribed
+to =TOPIC=. =publish-event= takes =format-event='s keywords. Both
+return how many streams took the event.
+
+#+begin_src lisp
+(shiso/sse:publish-event (list :board 7) :event "card-moved" :data "42")
+#+end_src
+
+** More topic functions
+
+#+begin_src lisp
+(shiso/sse:subscribe-stream stream topic) => stream
+(shiso/sse:unsubscribe stream &optional topic) => stream
+(shiso/sse:subscriber-count topic &key broker) => integer
+(shiso/sse:stream-count &key broker) => integer
+(shiso/sse:close-all-streams &key broker) => integer
+#+end_src
+
+- =subscribe-stream= adds a topic to an open stream.
+- =unsubscribe= removes =TOPIC=, or every topic without it. The stream
+  stays open.
+- =stream-count= counts the open streams of =BROKER=, or every open
+  stream without it.
+- =close-all-streams= closes the streams of =BROKER=, or every stream
+  without it. =shiso:stop= calls it.
+
+** Brokers
+
+#+begin_src lisp
+(shiso/sse:make-broker &optional name) => broker
+shiso/sse:*broker*
+#+end_src
+
+A broker maps topics to streams. =*broker*= is the default one. Make
+your own broker to keep a set of topics apart, as tests do.
+
+* Compression
+
+A stream can compress its events with zstd or Brotli. Shiso flushes
+each event at once, so the browser shows it without waiting for the
+next. Later events match text in earlier ones, so a stream of similar
+HTML patches shrinks to about a tenth of its size.
+
+Both codecs are pure Common Lisp, with no foreign libraries. Compression
+is off by default. Turn it on with a setting:
+
+#+begin_src lisp
+(shiso:configure :sse/compression :auto)
+#+end_src
+
+The =:compression= argument of =with-stream=, =subscribe= and
+=sse-response= takes these values:
+
+| Value     | Meaning                                            |
+|-----------+----------------------------------------------------|
+| =:auto=   | Follow =:sse/compression=. The default.            |
+| =:zstd=   | zstd, if the browser accepts it.                   |
+| =:brotli= | Brotli, if the browser accepts it.                 |
+| =:off=    | Never compress.                                    |
+| =nil=     | Never compress.                                    |
+
+With =:auto=, Shiso picks the first encoding in =*encoding-preference*=
+that the browser's =Accept-Encoding= allows. The default preference is
+zstd, then Brotli. A compressed response has =Content-Encoding= and
+=Vary: Accept-Encoding= headers.
+
+Browsers send =br= and =zstd= in =Accept-Encoding= only over HTTPS.
+A CDN or proxy in front of Shiso may also compress the response. In that
+case, leave Shiso's compression off.
+
+Each compressed stream keeps a window of past text, 32 KiB by default,
+plus a 32 KiB table. Set =:sse/compression-window-bits= to change the
+window.
+
+* Settings
+
+| Setting                         | Default | Meaning                                          |
+|---------------------------------+---------+--------------------------------------------------|
+| =:sse/ping-seconds=             | 15      | Seconds between comments on every open stream.   |
+| =:sse/max-queued-events=        | 64      | Events a stream may queue before Shiso closes it. |
+| =:sse/compression=              | =:off=  | =:auto=, =:zstd=, =:brotli= or =:off=.           |
+| =:sse/compression-window-bits=  | 15      | The compression window: 2^N bytes, 10 to 22.     |
+| =:sse/compression-min-bytes=    | 256     | Smallest =sse-response= body worth compressing.  |
+
+* Headers
+
+Every SSE response has these headers. Your =:headers= win over them.
+
+| Header                | Value                              |
+|-----------------------+------------------------------------|
+| =Content-Type=        | =text/event-stream; charset=utf-8= |
+| =Cache-Control=       | =no-cache=                         |
+| =X-Accel-Buffering=   | =no=                               |
+
+=X-Accel-Buffering: no= asks nginx not to buffer the stream.
+
+* See also
+
+- [[file:datastar.org][Reference: Datastar]]
+- [[file:htmx.org][Reference: HTMX]]
+- [[file:../how-to/reload-the-browser-when-you-compile.org][How to reload the browser when you compile]] — live reload streams
+  over =shiso/sse=.

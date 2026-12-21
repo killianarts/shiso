@@ -1,9 +1,9 @@
 #+TITLE: How to render a form with a CSRF token
 #+OPTIONS: toc:2 num:nil
 
-Every POST/PUT/DELETE/PATCH request goes through Lack's CSRF
-middleware. Forms without a valid =_csrf_token= input get rejected
-with =400 Bad Request=.
+Every POST, PUT, PATCH and DELETE request goes through Shiso's CSRF
+check. A form without a valid =_csrf_token= input gets a
+=400 Bad Request= page.
 
 GET/HEAD/OPTIONS bypass the check, so plain page rendering needs no
 token.
@@ -57,8 +57,8 @@ token, then your fields, then the submit button:
   invocation.
 - =shiso:csrf-token-value= reads =:lack.session= from the request
   env and asks =lack/middleware/csrf:csrf-token= for the token.
-- The middleware's incoming check compares the form's =_csrf_token=
-  against the session's. They match by construction.
+- =shiso/server:wrap-csrf= compares the form's =_csrf_token= with
+  the session's, in constant time. They match by construction.
 
 * Test it
 
@@ -78,26 +78,33 @@ curl -b cookies.txt -X POST \
      http://127.0.0.1:5000/polls/1/vote
 #+end_src
 
-* AJAX submissions
+* Requests from JavaScript
 
-When you submit a form with =fetch= or =XMLHttpRequest=, include the
-token in the body or as an =X-CSRF-Token= header. The middleware
-accepts both:
+When you send a request with =fetch=, Datastar or HTMX, send the token
+in the =X-CSRF-Token= header. Shiso also accepts it in the body, as a
+form field or a JSON field named =_csrf_token=. When the header is
+present, Shiso checks the header alone.
+
+1. Add =shiso:ac-csrf-meta= to your page's =<head>=. It renders
+   =<meta name="csrf-token" content="...">=.
+2. Read the token from the tag, and send it in the header:
 
 #+begin_src js
 fetch('/save', {
   method: 'POST',
   headers: {
-    'X-CSRF-Token': document.querySelector('input[name=_csrf_token]').value,
+    'X-CSRF-Token': document.querySelector('meta[name=csrf-token]').content,
     'Content-Type': 'application/x-www-form-urlencoded',
   },
   body: 'foo=bar',
 })
 #+end_src
 
+For Datastar and HTMX, see [[file:stream-updates-with-datastar-and-htmx.org][how to stream updates with Datastar and HTMX]].
+
 * When you don't need a token
 
-- Safe methods: =GET=, =HEAD=, =OPTIONS=. The middleware skips them.
+- Safe methods: =GET=, =HEAD= and =OPTIONS=. The check skips them.
 - API endpoints intended for non-browser clients. If you're building
   a JSON API authenticated by bearer token, you may want to bypass
   CSRF for that subtree. There's no one-flag-flips-it config yet;

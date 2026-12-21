@@ -23,6 +23,12 @@
                :lack-session-store-dbi
                :lack-middleware-csrf
                :lack-app-file
+               ;; JSON: Datastar signals, HTMX triggers
+               :yason
+               ;; Compressing streams of events: pure Common Lisp, no FFI.
+               ;; Vendored with Shiso's streaming encoders added.
+               :zstd-pure
+               :brotli-pure
                ;; Almighty Components
                :almighty-html
                ;; ORM
@@ -72,6 +78,11 @@
                  (:file "internal")
                  ;; Settings: everything after may define or read them.
                  (:file "settings")
+                 ;; Server-sent events: streams and topics, for live reload,
+                 ;; Datastar and HTMX. After settings, before live reload.
+                 (:file "sse")
+                 ;; zstd and Brotli for streams of events, in pure Lisp.
+                 (:file "compression")
                  ;; Live reload in development: after settings, before
                  ;; the components, errors and server that use it.
                  (:file "live-reload")
@@ -139,6 +150,9 @@
                                (:file "package")))
                  ;; Shared HTML components, such as the CSRF input
                  (:file "components")
+                 ;; Datastar and HTMX: after the components; on shiso/sse.
+                 (:file "datastar")
+                 (:file "htmx")
                  ;; Changesets: casting and validating input, without markup
                  (:module "changesets" :serial t
                   :components ((:file "fields")
@@ -207,7 +221,11 @@
                  (:file "mail")
                  (:file "mail-queue")
                  (:file "management")
-                 (:file "live-reload"))))
+                 (:file "live-reload")
+                 (:file "sse")
+                 (:file "datastar")
+                 (:file "htmx")
+                 (:file "compression"))))
   :perform (test-op (o s)
                     (dolist (pkg '(:shiso/t/routes
                                    :shiso/t/modules
@@ -229,6 +247,10 @@
                                    :shiso/t/mail
                                    :shiso/t/mail-queue
                                    :shiso/t/management
-                                   :shiso/t/live-reload))
+                                   :shiso/t/live-reload
+                                   :shiso/t/sse
+                                   :shiso/t/datastar
+                                   :shiso/t/htmx
+                                   :shiso/t/compression))
                       (uiop:symbol-call :lisp-unit2 :run-tests :package pkg))))
 

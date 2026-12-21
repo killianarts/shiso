@@ -126,7 +126,7 @@ and the client it registered. Otherwise return the response."
       (multiple-value-bind (status headers log)
           (open-stream (live-reload:wrap-live-reload (inner-app)) (stream-request))
         (assert-eql 200 status)
-        (assert-equal "text/event-stream" (getf headers :content-type))
+        (assert-equal "text/event-stream; charset=utf-8" (getf headers :content-type))
         (assert-equal "no-cache" (getf headers :cache-control))
         (assert-equal "no" (getf headers :x-accel-buffering))
         (assert-equal '(": connected

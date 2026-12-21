@@ -205,3 +205,39 @@ Needed when :cdn/provider is CLOUDFLARE.")
 with the Cache Purge permission and no others. Needed when :cdn/provider is
 CLOUDFLARE."
   :secret t)
+
+;;; Server-sent events
+
+(settei:define-setting :sse/ping-seconds settei:integer-setting
+  "How many seconds pass between the comments that Shiso sends on every open
+stream of events. A comment keeps proxies from closing a quiet stream. It
+also finds a client that has gone, which frees what served it."
+  :minimum 1
+  :default 15)
+
+(settei:define-setting :sse/max-queued-events settei:integer-setting
+  "The most events that may wait to be written to one stream. A client that
+reads too slowly to keep under it is disconnected, so that memory stays
+bounded."
+  :minimum 1
+  :default 64)
+
+(settei:define-setting :sse/compression settei:choice-setting
+  "How streams of events are compressed. AUTO uses zstd or Brotli, whichever
+the client accepts. ZSTD and BROTLI use only that one. OFF sends them as
+they are. A stream can choose for itself with :compression."
+  :options '(:auto :zstd :brotli :off)
+  :default :off)
+
+(settei:define-setting :sse/compression-window-bits settei:integer-setting
+  "The size of each compressed stream's window, as a power of two: 15 is a
+32 KiB window. A larger window compresses better, and costs that much memory
+for each open stream."
+  :minimum 10 :maximum 22
+  :default 15)
+
+(settei:define-setting :sse/compression-min-bytes settei:integer-setting
+  "The smallest whole response of events that Shiso compresses, in bytes.
+Below it, compressing saves too little to be worth the time."
+  :minimum 0
+  :default 256)

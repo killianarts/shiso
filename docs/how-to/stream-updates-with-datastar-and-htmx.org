@@ -1,0 +1,199 @@
+#+TITLE: How to stream updates with Datastar and HTMX
+#+OPTIONS: toc:2 num:nil
+
+This guide shows you how to push changes to open pages as they happen.
+One user adds a comment, and every page that shows the thread gets it
+at once. You use a server-sent event stream for each page, and a topic
+for each thread.
+
+You can follow it with [[https://data-star.dev][Datastar]] or with [[https://htmx.org][HTMX]] and its SSE extension.
+The server side is almost the same for both.
+
+* Before you start
+
+- Load Datastar, or HTMX 2 and htmx-ext-sse, in your page skeleton.
+- Run on Hunchentoot or on Shiso's vendored Woo. Both serve streams.
+
+* Send the CSRF token with each request
+
+Shiso rejects a POST, PUT, PATCH or DELETE that lacks the session's CSRF
+token. A Datastar or HTMX request sends the token in the =X-CSRF-Token=
+header.
+
+1. Add =shiso:ac-csrf-meta= to the =<head>= of your page skeleton:
+
+   #+begin_src lisp
+   (ah:</>
+    (head
+      (meta :charset "utf-8")
+      (shiso:ac-csrf-meta)
+      (script :type "module" :src "/static/js/datastar.js")))
+   #+end_src
+
+2. With HTMX, add the header to every request. Put this script after
+   HTMX:
+
+   #+begin_src html
+   <script>
+     document.addEventListener('htmx:configRequest', (event) => {
+       event.detail.headers['X-CSRF-Token'] =
+         document.querySelector('meta[name=csrf-token]').content;
+     });
+   </script>
+   #+end_src
+
+3. With Datastar, pass the header to each action that changes state.
+   Datastar sends the page's signals as a JSON body. Here, the =body=
+   signal holds what the user types:
+
+   #+begin_src html
+   <input data-bind:body>
+   <button data-on:click="@post('/threads/7/comments', {headers: {'X-CSRF-Token':
+             document.querySelector('meta[name=csrf-token]').content}})">
+     Comment
+   </button>
+   #+end_src
+
+* Open a stream for each page
+
+Give each thread its own topic, such as =(:thread 7)=. A controller that
+returns =shiso/sse:subscribe='s response opens a stream subscribed to that
+topic. The route's =:id= arrives as a string argument.
+
+#+begin_src lisp
+(defun thread-events (id-str)
+  (shiso/sse:subscribe (list :thread (parse-integer id-str))))
+#+end_src
+
+Add the route to your module:
+
+#+begin_src lisp
+(shiso:define-module forum
+  (:urls (:GET  "/threads/:id"          'show-thread   "thread")
+         (:GET  "/threads/:id/events"   'thread-events "thread-events")
+         (:POST "/threads/:id/comments" 'add-comment   "add-comment")))
+#+end_src
+
+The stream stays open until the user leaves the page. When the
+connection drops, the browser reconnects on its own.
+
+* Connect the page to the stream
+
+** With Datastar
+
+Open the stream when the page loads. Datastar applies each event the
+stream sends.
+
+#+begin_src html
+<div data-init="@get('/threads/7/events')"></div>
+<ul id="comments">...</ul>
+#+end_src
+
+** With HTMX
+
+Connect with =sse-connect=, and name the event each element swaps in:
+
+#+begin_src html
+<div hx-ext="sse" sse-connect="/threads/7/events">
+  <ul id="comments" sse-swap="comment-added" hx-swap="beforeend">...</ul>
+</div>
+#+end_src
+
+* Publish a change
+
+When a user adds a comment, save it, then publish it to the thread's
+topic. Every page subscribed to the topic gets it.
+
+** With Datastar
+
+#+begin_src lisp
+(defun add-comment (id-str)
+  (let* ((thread-id (parse-integer id-str))
+         (comment (create-comment thread-id (shiso/datastar:read-signal "body"))))
+    (shiso/datastar:publish-elements (list :thread thread-id)
+                                     (comment-item comment)
+                                     :selector "#comments" :mode :append)
+    (shiso/datastar:datastar-response
+     (shiso/datastar:format-patch-signals '(:body "")))))
+#+end_src
+
+=read-signal= reads the =body= signal from the JSON that Datastar sent.
+The response clears that signal, which empties the input, for the user
+who posted.
+The published event adds the comment on every page, theirs included.
+
+** With HTMX
+
+#+begin_src lisp
+(defun add-comment (id-str)
+  (let* ((thread-id (parse-integer id-str))
+         (comment (create-comment thread-id
+                                  (cdr (assoc "body" (shiso:request-params) :test #'string=))))))
+    (shiso/htmx:publish-event (list :thread thread-id)
+                              "comment-added" (comment-item comment))
+    (shiso/htmx:htmx-response nil :reswap "none")))
+#+end_src
+
+* Stream from a long task
+
+Some work produces results over time, such as an import that reports
+its progress. Open a stream with =shiso/sse:with-stream=, and send from
+a thread of your own:
+
+#+begin_src lisp
+(defun import-progress ()
+  (shiso/sse:with-stream (stream)
+    (bt2:make-thread
+     (lambda ()
+       (dolist (row (rows-to-import))
+         (import-row row)
+         (unless (shiso/datastar:patch-signals stream (list :imported (row-number row)))
+           (return)))
+       (shiso/sse:close-stream stream))
+     :name "import")))
+#+end_src
+
+=patch-signals= returns =NIL= once the user leaves, so the loop stops.
+
+Keep these rules in mind:
+
+- On Woo, the body of =with-stream= runs on the event loop. Return from
+  it quickly, and do slow work in a thread of your own.
+- The body runs after the controller returns. For a POST, the request's
+  database transaction has already committed.
+- The body sees =shiso:*request*= and the request's locale. A thread
+  you start doesn't: read what you need from the request first.
+
+* Compress the streams
+
+A stream of similar HTML compresses well. Turn on compression for every
+stream:
+
+#+begin_src lisp
+(shiso:configure :sse/compression :auto)
+#+end_src
+
+Shiso then uses zstd or Brotli when the browser accepts one. Browsers
+accept them only over HTTPS. If a CDN in front of Shiso compresses
+responses, leave this off.
+
+* Test the stream from a shell
+
+Open a stream with curl. =-N= turns off curl's buffering:
+
+#+begin_src bash
+curl -N http://127.0.0.1:5000/threads/7/events
+#+end_src
+
+Publish to the topic from your REPL, and the event appears in the shell:
+
+#+begin_src lisp
+(shiso/htmx:publish-event '(:thread 7) "comment-added" "<li>Hello</li>")
+#+end_src
+
+* See also
+
+- [[file:../reference/sse.org][Reference: server-sent events]]
+- [[file:../reference/datastar.org][Reference: Datastar]]
+- [[file:../reference/htmx.org][Reference: HTMX]]
+- [[file:render-a-form-with-csrf.org][How to render a form with a CSRF token]]

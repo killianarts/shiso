@@ -349,6 +349,7 @@
 
   (:import-from #:shiso/components
                 #:ac-csrf-input
+                #:ac-csrf-meta
                 #:ac-live-reload)
 
   ;; Live reload in development
@@ -685,6 +686,7 @@
 
    ;; Components
    #:ac-csrf-input
+   #:ac-csrf-meta
    #:ac-live-reload
 
    ;; Live reload in development

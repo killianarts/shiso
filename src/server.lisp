@@ -1,6 +1,7 @@
 (defpackage #:shiso/server
   (:use #:cl)
   (:local-nicknames (#:session #:shiso/auth/session)
+                    (#:utils #:shiso/utils)
                     (#:errors #:shiso/errors)
                     (#:internal #:shiso/internal)
                     (#:timing #:shiso/timing)
@@ -13,12 +14,15 @@
                     (#:cdn #:shiso/cdn)
                     (#:uploads #:shiso/uploads)
                     (#:mail-queue #:shiso/mail-queue)
-                    (#:live-reload #:shiso/live-reload))
+                    (#:live-reload #:shiso/live-reload)
+                    (#:sse #:shiso/sse))
   (:export
    #:*server-connection*
    #:start
    #:stop
    #:wrap-app
+   #:wrap-csrf
+   #:*csrf-header*
    #:*atomic-requests*))
 
 (in-package #:shiso/server)
@@ -67,11 +71,96 @@ use TRANSLATE, SHISO:URL, CURRENT-PATH and the like."
 
 (setf errors:*render-around* 'render-error-page-in-request)
 
+;;; Streams of events see the request that opened them
+
+(setf sse:*env-function*
+      (lambda ()
+        (and shiso/requests:*request*
+             (lack/request:request-env shiso/requests:*request*))))
+
+(sse:capture-special 'shiso/requests:*request*)
+(sse:capture-special 'i18n:*locale*)
+
 (defun csrf-failed (env)
   "The CSRF middleware's answer to a bad token: SHISO:BAD-REQUEST, so that
 the error-page registry renders it."
   (declare (ignore env))
   (errors:abort-with 400 :message "CSRF token missing or invalid."))
+
+;;; CSRF protection
+
+(defparameter *csrf-header* "x-csrf-token"
+  "The request header that may carry the CSRF token, lowercase. Datastar and
+HTMX requests send the token here, read from AC-CSRF-META.")
+
+(defun csrf-unsafe-method-p (method)
+  (member method '(:post :put :patch :delete)))
+
+(defun csrf-body-token (env)
+  "The _csrf_token body parameter of ENV's request, or NIL. Lack parses
+urlencoded, multipart and JSON bodies alike. A body that doesn't parse has
+no token, so the request fails the check with a 400, not a 500."
+  (let ((value (handler-case
+                   (cdr (assoc utils:*csrf-key*
+                               (lack/request:request-body-parameters
+                                (lack/request:make-request env))
+                               :test #'equal))
+                 (error () nil))))
+    ;; A multipart field is a list of its value and its headers.
+    (if (consp value) (first value) value)))
+
+(defun csrf-token-matches-p (expected given)
+  "True when GIVEN is the string EXPECTED. The time it takes doesn't depend on
+where the two differ."
+  (and (stringp expected) (stringp given)
+       (plusp (length expected))
+       (ironclad:constant-time-equal
+        (trivial-utf-8:string-to-utf-8-bytes expected)
+        (trivial-utf-8:string-to-utf-8-bytes given))))
+
+(defun wrap-csrf (app &key (block-app 'csrf-failed))
+  "Middleware: reject a POST, PUT, PATCH or DELETE whose CSRF token doesn't
+match the session's. The token may come in the X-CSRF-Token header or in the
+_csrf_token body parameter; the header wins. It sits inside the session
+middleware, which puts the session in ENV. A rejected request goes to
+BLOCK-APP, which signals SHISO:BAD-REQUEST unless you pass another.
+
+The token is the session's _csrf_token value, as with Lack's CSRF middleware,
+which this replaces. It binds Lack's variables too, so that
+LACK/MIDDLEWARE/CSRF:CSRF-TOKEN still works in your code."
+  (lambda (env)
+    (let ((lack/middleware/csrf::*csrf-session-key* utils:*csrf-key*)
+          (lack/middleware/csrf::*csrf-middleware-token* utils:*csrf-key*))
+      (if (not (csrf-unsafe-method-p (getf env :request-method)))
+          (funcall app env)
+          (let* ((session (getf env :lack.session))
+                 (expected (and (hash-table-p session)
+                                (gethash utils:*csrf-key* session)))
+                 (given (or (internal:env-header env *csrf-header*)
+                            (and expected (csrf-body-token env)))))
+            (if (csrf-token-matches-p expected given)
+                (funcall app env)
+                (funcall block-app env)))))))
+
+;;; The session cookie
+
+(defstruct (session-cookie-state
+            (:include lack/middleware/session/state/cookie:cookie-state)
+            (:constructor make-session-cookie-state))
+  "Lack's cookie state, but a streaming response keeps its shape.")
+
+(defmethod lack/middleware/session/state:finalize-state
+    ((state session-cookie-state) sid (res list) options)
+  "Lack's cookie state turns a streaming response's (status headers) into
+(status headers nil), a finished response with no body, when it adds the
+cookie. Keep the two-element shape, so that the server still hands back a
+writer."
+  (declare (ignore sid options))
+  (let ((result (call-next-method)))
+    (if (and (= (length res) 2) (consp result) (= (length result) 3)
+             (null (third result)))
+        (list (first result) (second result))
+        result)))
 
 (defun sessionless-path-p (path prefixes)
   "True when PATH is under /static/, /__shiso/ (Shiso's own: the live-reload
@@ -97,10 +186,9 @@ check: without a session, a forged request carries no login."
   (let ((with-session
           (funcall lack/middleware/session:*lack-middleware-session*
                    (i18n:wrap-locale
-                    (funcall lack/middleware/csrf:*lack-middleware-csrf*
-                             (wrap-atomic-requests app)
-                             :block-app 'csrf-failed))
+                    (wrap-csrf (wrap-atomic-requests app)))
                    :store (session:make-store)
+                   :state (make-session-cookie-state)
                    :keep-empty nil))
         (without-session (i18n:wrap-locale (wrap-atomic-requests app))))
     (lambda (env)
@@ -135,14 +223,15 @@ it skips timing, the access log, the session and the transaction."
        (wrap-sessions inner-app sessionless-prefixes)))))))
 
 (defun ensure-woo-status-lines ()
-  "Woo writes status lines from a table that lacks some statuses (428, 429,
-431): a response with one fails as Woo writes it, and the client gets an
-empty 500. Add a line for each status shiso has a reason phrase for."
+  "Woo writes status lines from a table that lacks some statuses (286, 428,
+429, 431): a response with one fails as Woo writes it, and the client gets an
+empty 500. Add a line for each status shiso has a reason phrase for. 286 is
+HTMX's \"stop polling\"."
   (let ((table (let ((symbol (and (find-package "WOO.RESPONSE")
                                   (find-symbol "*STATUS-LINE*" "WOO.RESPONSE"))))
                  (and symbol (boundp symbol) (symbol-value symbol)))))
     (when (hash-table-p table)
-      (loop for status from 400 to 599
+      (loop for status in (cons 286 (loop for status from 400 to 599 collect status))
             for phrase = (errors:reason-phrase status)
             unless (or (gethash status table)
                        (member phrase '("Client Error" "Server Error") :test #'string=))
@@ -202,8 +291,9 @@ connected; unexpected errors show the debug page until one is."))
                          :use-default-middlewares nil))))
 
 (defun stop ()
-  ;; First: a server can't stop while a thread still serves a live-reload stream.
-  (live-reload:close-all-clients)
+  ;; First: a server can't stop while a thread still serves a stream of
+  ;; events, live reload's included.
+  (sse:close-all-streams)
   (prog1
       (clack:stop *server-connection*)
     (setf *server-connection* nil)

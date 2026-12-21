@@ -1,0 +1,224 @@
+#+TITLE: Reference: Datastar
+#+OPTIONS: toc:2 num:nil
+
+Package: =shiso/datastar=. [[https://data-star.dev][Datastar]] is a small JavaScript library. It
+keeps state in the page as /signals/, sends them to the server, and
+applies the events the server sends back. Shiso reads the signals and
+writes the events of the Datastar 1.x SDK specification.
+
+Recipe: [[file:../how-to/stream-updates-with-datastar-and-htmx.org][how to stream updates with Datastar and HTMX]].
+
+* Reading signals
+
+** =read-signals=  /function/
+
+#+begin_src lisp
+(shiso/datastar:read-signals &optional (request shiso:*request*)) => hash-table
+#+end_src
+
+Return the signals the request sent, as a hash table of names to
+values. The table is empty when the request sent none.
+
+- A GET sends the signals as JSON in the =datastar= query parameter.
+- Other methods send them as the JSON body. When the body is empty,
+  Shiso reads the query parameter.
+
+Malformed JSON, or JSON that isn't an object, signals =shiso:bad-request=.
+The user sees a 400 page.
+
+** =read-signal=  /function/
+
+#+begin_src lisp
+(shiso/datastar:read-signal name &optional default (request shiso:*request*))
+  => value, present-p
+#+end_src
+
+Return the value of the signal =NAME=, or =DEFAULT=. =NAME= may be a
+dotted path into nested signals, such as ="user.email"=. The second
+value says whether the signal was there.
+
+** =with-signals=  /macro/
+
+#+begin_src lisp
+(shiso/datastar:with-signals ((var name &optional default)...) body...)
+#+end_src
+
+Read the request's signals once, bind each =VAR=, and run =BODY=.
+
+#+begin_src lisp
+(shiso/datastar:with-signals ((title "title") (page "page" 1))
+  (search-articles title :page page))
+#+end_src
+
+** =datastar-request-p=  /function/
+
+#+begin_src lisp
+(shiso/datastar:datastar-request-p &optional (request shiso:*request*)) => boolean
+#+end_src
+
+True when Datastar sent the request: it has the =Datastar-Request=
+header.
+
+* Events
+
+Each function returns one event as a string. Shiso writes a field only
+when it isn't Datastar's default, as the SDK specification asks.
+
+** =format-patch-elements=  /function/
+
+#+begin_src lisp
+(shiso/datastar:format-patch-elements elements &key mode selector
+                                      use-view-transition namespace id retry)
+  => string
+#+end_src
+
+Return an event that patches =ELEMENTS= into the page. =ELEMENTS= is
+HTML: a string, an almighty-html node, or a list of them.
+
+- =MODE= is one of =+patch-modes+=. The default, =:outer=, morphs each
+  element with the same ID into the page.
+- =SELECTOR= is a CSS selector that picks the target, in place of the
+  IDs.
+- =USE-VIEW-TRANSITION= animates the patch with the View Transitions
+  API.
+- =NAMESPACE= is =:svg= or =:mathml= for elements of those kinds.
+- =ID= and =RETRY= are the event's =id:= and =retry:= fields.
+
+| Mode       | Effect                                          |
+|------------+-------------------------------------------------|
+| =:outer=   | Morph the element with the same ID. The default. |
+| =:inner=   | Morph the target's children.                    |
+| =:replace= | Replace the target, without morphing.           |
+| =:prepend= | Insert before the target's first child.         |
+| =:append=  | Insert after the target's last child.           |
+| =:before=  | Insert before the target.                       |
+| =:after=   | Insert after the target.                        |
+| =:remove=  | Remove the target. =ELEMENTS= may be =NIL=.     |
+
+#+begin_src lisp
+(shiso/datastar:format-patch-elements
+ (almighty-html:</> (li "A new comment"))
+ :selector "#comments" :mode :append)
+#+end_src
+
+** =format-patch-signals=  /function/
+
+#+begin_src lisp
+(shiso/datastar:format-patch-signals signals &key only-if-missing id retry)
+  => string
+#+end_src
+
+Return an event that merges =SIGNALS= into the page's signals.
+=SIGNALS= is a JSON string, or Lisp data that =to-json= encodes. A
+signal set to =:null= is removed. With =ONLY-IF-MISSING=, Datastar sets
+only the signals the page lacks.
+
+#+begin_src lisp
+(shiso/datastar:format-patch-signals '(:saved t :draft-count 3))
+;; signals {"saved":true,"draftCount":3}
+#+end_src
+
+** =format-execute-script=  /function/
+
+#+begin_src lisp
+(shiso/datastar:format-execute-script script &key (auto-remove t) attributes id retry)
+  => string
+#+end_src
+
+Return an event that runs =SCRIPT=, a string of JavaScript, in the page.
+The event appends a =<script>= element to the body. With =AUTO-REMOVE=,
+the element removes itself once it has run. =ATTRIBUTES= is a plist of
+more attributes, such as =(:type "module")=.
+
+* Responses
+
+** =datastar-response=  /function/
+
+#+begin_src lisp
+(shiso/datastar:datastar-response &rest events) => response
+#+end_src
+
+Return a response of =EVENTS=, strings from the =format-= functions.
+Datastar applies each one, then the response ends. Use it when the
+controller knows every change at once.
+
+#+begin_src lisp
+(defun save-title ()
+  (shiso/datastar:with-signals ((title "title"))
+    (save-the-title title)
+    (shiso/datastar:datastar-response
+     (shiso/datastar:format-patch-elements
+      (almighty-html:</> (h1 :id "title" title)))
+     (shiso/datastar:format-patch-signals '(:editing nil)))))
+#+end_src
+
+* On a stream
+
+#+begin_src lisp
+(shiso/datastar:patch-elements stream elements &rest options) => boolean
+(shiso/datastar:patch-signals stream signals &rest options) => boolean
+(shiso/datastar:execute-script stream script &rest options) => boolean
+#+end_src
+
+Send an event on a [[file:sse.org][shiso/sse]] stream. =OPTIONS= are the keywords of the
+matching =format-= function. Each returns true when the stream took
+the event.
+
+#+begin_src lisp
+(defun progress ()
+  (shiso/sse:with-stream (stream)
+    (bt2:make-thread
+     (lambda ()
+       (loop for percent from 0 to 100 by 10
+             do (shiso/datastar:patch-signals stream (list :progress percent))
+                (sleep 0.5))
+       (shiso/sse:close-stream stream)))))
+#+end_src
+
+* To a topic
+
+#+begin_src lisp
+(shiso/datastar:publish-elements topic elements &rest options &key broker) => count
+(shiso/datastar:publish-signals topic signals &rest options &key broker) => count
+(shiso/datastar:publish-script topic script &rest options &key broker) => count
+#+end_src
+
+Send an event to every stream subscribed to =TOPIC=. =OPTIONS= are the
+keywords of the matching =format-= function. Each returns how many
+streams took the event. Subscribe a stream with =shiso/sse:subscribe=.
+
+* JSON
+
+** =to-json=  /function/
+
+#+begin_src lisp
+(shiso/datastar:to-json value) => string
+#+end_src
+
+Return =VALUE= as JSON:
+
+- A hash table, plist or alist becomes an object. Keyword keys become
+  camelCase, as Datastar names signals: =:user-name= is ="userName"=.
+- Another list, or a vector, becomes an array.
+- =T= is =true=, =NIL= is =false= and =:null= is =null=.
+- A string or a number is itself.
+
+* CSRF
+
+A Datastar request with a method other than GET must carry the session's
+CSRF token. Render =shiso:ac-csrf-meta= in the page's head, and send its
+content in the =X-CSRF-Token= header:
+
+#+begin_src html
+<button data-on:click="@post('/save', {headers: {'X-CSRF-Token':
+  document.querySelector('meta[name=csrf-token]').content}})">
+  Save
+</button>
+#+end_src
+
+See [[file:server.org][Reference: server]] for the CSRF check.
+
+* See also
+
+- [[file:sse.org][Reference: server-sent events]]
+- [[file:htmx.org][Reference: HTMX]]

@@ -1,0 +1,167 @@
+#+TITLE: Reference: HTMX
+#+OPTIONS: toc:2 num:nil
+
+Package: =shiso/htmx=. [[https://htmx.org][HTMX]] lets HTML attributes send requests and
+swap the HTML that comes back into the page. Shiso reads the =HX-*=
+headers HTMX sends, answers with =HX-*= headers, and streams events to
+the htmx-ext-sse extension. It follows HTMX 2.
+
+Recipe: [[file:../how-to/stream-updates-with-datastar-and-htmx.org][how to stream updates with Datastar and HTMX]].
+
+* The request
+
+Each function reads the current request by default. Pass a request to
+read another.
+
+#+begin_src lisp
+(shiso/htmx:htmx-request-p &optional request) => boolean
+(shiso/htmx:htmx-boosted-p &optional request) => boolean
+(shiso/htmx:htmx-history-restore-p &optional request) => boolean
+(shiso/htmx:htmx-current-url &optional request) => string or nil
+(shiso/htmx:htmx-target &optional request) => string or nil
+(shiso/htmx:htmx-trigger &optional request) => string or nil
+(shiso/htmx:htmx-trigger-name &optional request) => string or nil
+(shiso/htmx:htmx-prompt &optional request) => string or nil
+#+end_src
+
+| Function                 | Header                       | Meaning                                       |
+|--------------------------+------------------------------+-----------------------------------------------|
+| =htmx-request-p=         | =HX-Request=                 | HTMX sent the request.                        |
+| =htmx-boosted-p=         | =HX-Boosted=                 | An =hx-boost= link or form sent it.           |
+| =htmx-history-restore-p= | =HX-History-Restore-Request= | HTMX wants the whole page, to restore history. |
+| =htmx-current-url=       | =HX-Current-URL=             | The URL of the page that sent it.             |
+| =htmx-target=            | =HX-Target=                  | The ID of the element HTMX will update.       |
+| =htmx-trigger=           | =HX-Trigger=                 | The ID of the element that sent it.           |
+| =htmx-trigger-name=      | =HX-Trigger-Name=            | The name of the element that sent it.         |
+| =htmx-prompt=            | =HX-Prompt=                  | What the user typed into an =hx-prompt=.      |
+
+A common use is to answer HTMX with a fragment, and a browser with the
+whole page:
+
+#+begin_src lisp
+(defun articles ()
+  (if (and (shiso/htmx:htmx-request-p)
+           (not (shiso/htmx:htmx-history-restore-p)))
+      (shiso/htmx:htmx-response (article-list))
+      (shiso:http-response (articles-page))))
+#+end_src
+
+* Responses
+
+** =htmx-response=  /function/
+
+#+begin_src lisp
+(shiso/htmx:htmx-response body &key (code 200) headers redirect refresh location
+                          push-url replace-url retarget reswap reselect
+                          trigger trigger-after-settle trigger-after-swap (vary t))
+  => response
+#+end_src
+
+Return an HTML response with =HX-*= headers. =BODY= is a string of
+HTML, an almighty-html node, or =NIL= for headers alone.
+
+| Keyword                 | Header                    | Value                                     |
+|-------------------------+---------------------------+-------------------------------------------|
+| =:redirect=             | =HX-Redirect=             | A URL. The browser loads it.              |
+| =:refresh=              | =HX-Refresh=              | True reloads the page.                    |
+| =:location=             | =HX-Location=             | A URL, or a plist such as =(:path "/a" :target "#main")=. |
+| =:push-url=             | =HX-Push-Url=             | A URL to push to history, or =:false=.    |
+| =:replace-url=          | =HX-Replace-Url=          | A URL to replace in history, or =:false=. |
+| =:retarget=             | =HX-Retarget=             | A CSS selector for the target.            |
+| =:reswap=               | =HX-Reswap=               | A swap, such as ="outerHTML"=.            |
+| =:reselect=             | =HX-Reselect=             | A CSS selector for the part to swap.      |
+| =:trigger=              | =HX-Trigger=              | Events to fire. See below.                |
+| =:trigger-after-settle= | =HX-Trigger-After-Settle= | Events to fire after the settle.          |
+| =:trigger-after-swap=   | =HX-Trigger-After-Swap=   | Events to fire after the swap.            |
+
+Shiso canonicalizes local URLs in =:redirect= and =:location= as
+=shiso:redirect-response= does.
+
+A trigger value is an event name, a list of names, or a plist of names
+to details. Shiso sends a plist as JSON:
+
+#+begin_src lisp
+(shiso/htmx:htmx-response (comment-row comment)
+                          :trigger '(:comment-added (:id 42)))
+;; HX-Trigger: {"comment-added":{"id":42}}
+#+end_src
+
+With =VARY=, the default, the response has =Vary: HX-Request=. A cache
+then keeps the fragment and the whole page apart.
+
+** Shortcuts
+
+#+begin_src lisp
+(shiso/htmx:htmx-redirect url) => response
+(shiso/htmx:htmx-refresh) => response
+(shiso/htmx:htmx-stop-polling &optional (body "")) => response
+shiso/htmx:+stop-polling+ ; 286
+#+end_src
+
+- =htmx-redirect= sends the browser to =URL= with a full page load.
+- =htmx-refresh= reloads the page.
+- =htmx-stop-polling= answers with status 286. HTMX then stops the
+  element's =hx-trigger="every ..."= polling. =BODY= still replaces the
+  element.
+
+* Streaming with htmx-ext-sse
+
+The [[https://htmx.org/extensions/sse/][htmx-ext-sse]] extension opens an =EventSource= and swaps each named
+event's HTML into the page. Open the stream with [[file:sse.org][shiso/sse]], and send
+events with these functions.
+
+#+begin_src lisp
+(shiso/htmx:format-sse-event event-name html &key id retry) => string
+(shiso/htmx:send-event stream event-name html &key id retry) => boolean
+(shiso/htmx:publish-event topic event-name html &key id retry broker) => count
+(shiso/htmx:close-sse stream close-event-name &optional html) => boolean
+#+end_src
+
+- =format-sse-event= returns an event named =EVENT-NAME= with =HTML=
+  as its data. =HTML= is a string or an almighty-html node. An element
+  names the event in its =sse-swap= attribute.
+- =send-event= sends the event on a stream.
+- =publish-event= sends it to every stream subscribed to =TOPIC=.
+- =close-sse= sends the event an element names in =sse-close=, then
+  closes the stream. HTMX then closes its =EventSource= and doesn't
+  reconnect.
+
+#+begin_src html
+<div hx-ext="sse" sse-connect="/boards/7/events">
+  <ul id="cards" sse-swap="card-added" hx-swap="beforeend"></ul>
+</div>
+#+end_src
+
+#+begin_src lisp
+(defun board-events (id-str)
+  (shiso/sse:subscribe (list :board (parse-integer id-str))))
+
+(defun add-card ()
+  (let ((card (create-card (shiso:request-params))))
+    (shiso/htmx:publish-event (list :board (card-board-id card))
+                              "card-added" (card-item card))
+    (shiso/htmx:htmx-response nil)))
+#+end_src
+
+* CSRF
+
+An HTMX request with a method other than GET must carry the session's
+CSRF token. Render =shiso:ac-csrf-meta= in the page's head, and add the
+token to every request:
+
+#+begin_src html
+<script>
+  document.addEventListener('htmx:configRequest', (event) => {
+    event.detail.headers['X-CSRF-Token'] =
+      document.querySelector('meta[name=csrf-token]').content;
+  });
+</script>
+#+end_src
+
+A form that includes =shiso:ac-csrf-input= also works: HTMX sends the
+hidden input with the form.
+
+* See also
+
+- [[file:sse.org][Reference: server-sent events]]
+- [[file:datastar.org][Reference: Datastar]]

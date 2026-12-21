@@ -15,9 +15,8 @@ Each open tab connects to =/__shiso/live-reload= and waits. Shiso keeps that
 connection open as a stream of server-sent events. When you compile code,
 Shiso writes a reload event to every open stream, and each tab reloads.
 
-In development, Shiso runs on Hunchentoot, because it serves each stream on
-a thread of its own. Woo is the default in other environments. Under Woo, the
-live-reload address answers 204 and does nothing.
+The stream works on Hunchentoot, which Shiso runs in development, and on
+Shiso's vendored Woo. It uses [[file:../reference/sse.org][shiso/sse]], so it never compresses its events.
 
 * Reload your pages
 

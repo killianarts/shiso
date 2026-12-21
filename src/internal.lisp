@@ -14,6 +14,7 @@
    #:write-json-escaped
    #:write-json-string
    #:json-escape
+   #:to-json
    ;; Formatting & timestamps
    #:format-utc-timestamp
    #:format-datetime-local
@@ -187,6 +188,65 @@ ENV, or NIL. Handles both hash-table and plist :headers representations."
   (write-char #\" stream)
   (write-json-escaped string stream)
   (write-char #\" stream))
+
+;;; Lisp data as JSON, for Datastar signals and HTMX triggers
+
+(defun camel-case (name)
+  "\"user-name\" as \"userName\"."
+  (let ((parts (uiop:split-string name :separator "-")))
+    (format nil "~A~{~:(~A~)~}" (first parts) (rest parts))))
+
+(defun json-plist-p (list)
+  "True when LIST is a proper list of keyword keys and values."
+  (and (consp list)
+       (do ((tail list (cddr tail)))
+           ((atom tail) (null tail))
+         (unless (and (keywordp (car tail)) (consp (cdr tail)))
+           (return nil)))))
+
+(defun json-alist-p (list)
+  (and (consp list)
+       (null (cdr (last list)))
+       (every (lambda (entry)
+                (and (consp entry)
+                     (or (stringp (car entry)) (keywordp (car entry)))))
+              list)))
+
+(defun to-json (value &key (key-case :camel))
+  "VALUE as a JSON string. A hash table, plist or alist is an object; another
+list or a vector is an array. T is true, NIL is false and :NULL is null.
+Strings and numbers are themselves. A keyword key, or a keyword value, is
+written in KEY-CASE: :CAMEL makes :USER-NAME \"userName\", and :LOWER makes it
+\"user-name\"."
+  (labels ((key (key)
+             (etypecase key
+               (string key)
+               (symbol (let ((name (string-downcase (symbol-name key))))
+                         (if (eq key-case :camel) (camel-case name) name)))
+               (integer (princ-to-string key))))
+           (object (pairs)
+             (let ((table (make-hash-table :test 'equal)))
+               (loop for (k . v) in pairs
+                     do (setf (gethash (key k) table) (convert v)))
+               table))
+           (convert (value)
+             (cond
+               ((eq value t) 'yason:true)
+               ((null value) 'yason:false)
+               ((eq value :null) :null)
+               ((hash-table-p value)
+                (let ((pairs '()))
+                  (maphash (lambda (k v) (push (cons k v) pairs)) value)
+                  (object pairs)))
+               ((json-plist-p value)
+                (object (loop for (k v) on value by #'cddr collect (cons k v))))
+               ((json-alist-p value) (object value))
+               ((consp value) (map 'vector #'convert value))
+               ((and (vectorp value) (not (stringp value))) (map 'vector #'convert value))
+               ((keywordp value) (key value))
+               (t value))))
+    (yason:with-output-to-string* ()
+      (yason:encode (convert value)))))
 
 (defun json-escape (string)
   "Return STRING with JSON special and control characters escaped."

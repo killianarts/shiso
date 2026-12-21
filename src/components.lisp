@@ -6,6 +6,7 @@
                     (#:utils #:shiso/utils))
   (:export
    #:ac-csrf-input
+   #:ac-csrf-meta
    #:ac-live-reload))
 
 (in-package #:shiso/components)
@@ -20,6 +21,16 @@ outside a request or without a session."
   (let ((token (and shiso/requests:*request* (utils:csrf-token-value))))
     (when token
       (ah:</> (input :type "hidden" :name "_csrf_token" :value token)))))
+
+(ah:define-component ac-csrf-meta (&key children)
+  "A `<meta name=\"csrf-token\">' tag that holds the CSRF token. Put it in the
+page's <head> when the page uses Datastar or HTMX. Their requests read it and
+send it in the X-CSRF-Token header. It renders nothing outside a request or
+without a session."
+  (declare (ignore children))
+  (let ((token (and shiso/requests:*request* (utils:csrf-token-value))))
+    (when token
+      (ah:</> (meta :name "csrf-token" :content token)))))
 
 (ah:define-component ac-live-reload (&key children)
   "A hidden element that reloads the page when you recompile code. Put it in
