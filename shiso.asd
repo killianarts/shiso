@@ -3,7 +3,7 @@
   :maintainer "Micah Killian <micah@killianarts.online>"
   :description "An Almighty web framework for Almighty Lisp web developers."
   :license "MIT"
-  :version "0.3"
+  :version "1.0.0"
   :build-operation "program-op"
   :build-pathname "shiso"
   :entry-point "shiso/cli:main"

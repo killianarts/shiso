@@ -8,7 +8,7 @@ Versions match the =:version= in =shiso.asd= when set; otherwise
 entries are dated by release milestone. Each release opens with its
 highlights; the sections after them list every change.
 
-* Unreleased
+* 1.0.0 — 2026-12-21
 
 Run a Shiso site in production with less risk, in more than one
 language, and send email from it.
@@ -77,7 +77,6 @@ language, and send email from it.
 - *Caching.* Serve public pages from a CDN and keep them fresh. Declare
   how long a page may be cached with =shiso:define-cache-policy=, and
   Shiso purges Cloudflare when your content changes.
-# TODO(maintainer): confirm the value of this highlight before release.
 - *Real-time pages.* Push changes to every open page as they happen,
   with Datastar or HTMX, on Hunchentoot or Woo. Publish an update to a
   topic with =shiso/sse:publish=.

@@ -46,7 +46,7 @@ usage to *error-output* and quit 1 if it's missing."
   (clingon:make-command
    :name         "shiso"
    :description  "Shiso scaffolder — generates new applications and modules."
-   :version      "0.1"
+   :version      "1.0.0"
    :handler      #'top-level/handler
    :sub-commands (list (new-application/command)
                        (new-module/command))))
