@@ -684,8 +684,8 @@ given and what it returned."
     (values head writer)))
 
 (define-test a-streaming-response-that-sets-the-cookie-keeps-its-shape ()
-  ;; Lack's cookie state turns (status headers) into (status headers nil),
-  ;; which Woo and Hunchentoot both send as an empty, finished response.
+  ;; Woo and Hunchentoot both send (status headers nil) as an empty, finished
+  ;; response, so adding the cookie must keep (status headers).
   (with-memory-db
     (let ((response (funcall (session-app
                               (lambda (env)

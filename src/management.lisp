@@ -188,6 +188,11 @@ conditions are left to the caller.
      :error-type auth:superuser-error)
   (auth:create-superuser :email (first args)))
 
+;; Run it daily: a session whose browser never comes back stays until then.
+(define-command "clearsessions"
+    (:description "Delete the sessions that have expired.")
+  (format t "~&Deleted ~d expired session~:p.~%" (auth:clear-expired-sessions)))
+
 (define-command "settings"
     (:description "List the settings: each one's value, where it came from, its environment variables and what it does."
      :options ((changed :flag "only the settings not at their defaults"))

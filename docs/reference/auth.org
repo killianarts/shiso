@@ -61,18 +61,41 @@ SSO).
 (shiso/auth:ensure-tables)
 #+end_src
 
-Create =shiso_user= and =shiso_session= if missing. Idempotent.
+Create =shiso_user= and =shiso_session= if missing. Idempotent. It
+replaces a =shiso_session= table from Shiso 1.0, so everyone signs in
+again.
 Call after =mito:connect-toplevel= and before =shiso:start=.
 
 ** =make-store=  /function/
 
 #+begin_src lisp
-(shiso/auth:make-store) => lack-dbi-store
+(shiso/auth:make-store) => session-store
 #+end_src
 
-Build a Lack DBI session store backed by =mito.connection:*connection*=.
-Internal — =wrap-app= calls it. Reuses Mito's connection so you
-don't have a second pool.
+The =shiso_session= table, for Lack's =fetch-session=, =store-session=
+and =remove-session=. It uses Mito's connection. =wrap-app= doesn't need
+it.
+
+** How long a session lasts
+
+| Setting                      | Default             | A session ends             |
+|------------------------------+---------------------+----------------------------|
+| =:session/idle-timeout=      | =1209600= (14 days) | This long after its last request |
+| =:session/absolute-timeout=  | =2592000= (30 days) | This long after the sign-in |
+
+Both are in seconds, and =0= turns a limit off. Set them with
+=SHISO_SESSION_IDLE_TIMEOUT= and =SHISO_SESSION_ABSOLUTE_TIMEOUT=. Shiso
+records the time of a request at most once a minute.
+
+** =clear-expired-sessions=  /function/
+
+#+begin_src lisp
+(shiso:clear-expired-sessions) => count
+#+end_src
+
+Delete the expired sessions whose browsers never came back, and return how
+many there were. The command =clearsessions= calls it. Run the command
+once a day.
 
 ** =current-user=  /function/
 
@@ -82,7 +105,8 @@ don't have a second pool.
 
 The authenticated, active user for the current request. Reads
 =:lack.session= from =shiso:*request*='s env, looks up =:user-id=,
-and verifies =user-is-active=. Returns =NIL= if any step fails.
+verifies =user-is-active=, and checks that the password hasn't changed
+since the sign-in. Returns =NIL= if any step fails.
 
 ** =authenticatedp=  /function/
 
@@ -96,13 +120,41 @@ Boolean form of =current-user=.
 
 Mark =USER= as authenticated:
 
-1. Write =:user-id= into the session hash table.
-2. Set =:change-id= on session options — Lack rotates the session ID
-   on response finalize, preventing session-fixation attacks.
-3. =touch-last-login= on =USER=.
+1. Remove the session's values, the CSRF token included. What someone
+   else stored in this browser's session doesn't follow =USER=.
+2. Write =:user-id= and =:auth-hash= into the session. =:auth-hash= stands
+   for the user's current password.
+3. Give the session a new ID, which prevents session fixation.
+4. Call =touch-last-login= on =USER=.
 
 Signals an error if called outside a request that has a session
 (i.e. middleware not installed).
+
+** =*session-keys-kept-at-login*=  /variable/
+
+The session keys that =login-user= keeps, a list. By default, it is
+empty. To let visitors keep a cart when they sign in:
+
+#+begin_src lisp
+(setf shiso:*session-keys-kept-at-login* '(:cart))
+#+end_src
+
+Don't list a key that decides what a user may do.
+
+** =update-session-auth-hash=  /function/
+
+#+begin_src lisp
+(shiso:update-session-auth-hash USER) => USER
+#+end_src
+
+A new password signs the user out everywhere. In a page where users change
+their own password, call this after =set-password= to keep them signed in
+there. Their other devices are still signed out.
+
+#+begin_src lisp
+(shiso:set-password user new-password)
+(shiso:update-session-auth-hash user)
+#+end_src
 
 ** =logout-user=  /function/
 

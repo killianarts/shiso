@@ -92,6 +92,7 @@
 (defclass fake-staff-user () ())
 (defmethod shiso/auth/user:user-is-staff ((u fake-staff-user)) t)
 (defmethod shiso/auth/user:user-is-active ((u fake-staff-user)) t)
+(defmethod shiso/auth/user:user-password-hash ((u fake-staff-user)) "hash")
 
 (defmacro with-fake-staff (&body body)
   "Stub `shiso/auth/user:find-user-by-id' to return a fake staff user
@@ -108,7 +109,7 @@ request as authenticated."
   "Like `make-test-env' but with a session attached so the admin guard
 treats the request as authenticated. Pair with `with-fake-staff'."
   (let ((session (make-hash-table :test 'equal)))
-    (setf (gethash :user-id session) 1)
+    (th:sign-in session 1 (make-instance 'fake-staff-user))
     (th:make-test-env path :method method :session session)))
 
 (define-test admin-module-dispatches-dashboard ()
@@ -154,6 +155,7 @@ treats the request as authenticated. Pair with `with-fake-staff'."
 (defclass fake-plain-user () ())
 (defmethod shiso/auth/user:user-is-staff ((u fake-plain-user)) nil)
 (defmethod shiso/auth/user:user-is-active ((u fake-plain-user)) t)
+(defmethod shiso/auth/user:user-password-hash ((u fake-plain-user)) "hash")
 
 (define-test admin-forbids-a-user-who-is-not-staff ()
   (th:with-stubbed-functions
@@ -211,7 +213,7 @@ its table in a fresh database."
 
 (defun staff-session ()
   (let ((session (make-hash-table :test 'equal)))
-    (setf (gethash :user-id session) 1)
+    (th:sign-in session 1 (make-instance 'fake-staff-user))
     session))
 
 (defun admin-get (path &optional (session (staff-session)))

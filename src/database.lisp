@@ -1,7 +1,7 @@
 (defpackage #:shiso/database
   (:use #:cl)
   (:local-nicknames (#:settei #:almighty-settei)
-                    (#:utils #:shiso/utils)
+                    (#:store #:shiso/auth/session-store)
                     (#:models #:shiso/models))
   (:export #:setup-database #:connect-database #:*after-database*
            #:migrate #:show-migrations))
@@ -54,15 +54,15 @@ the :database/sqlite-pragmas."
 
 (defun make-tables ()
   "Make the tables that aren't there: the session table, and each model's.
-A table that is there isn't changed."
-  (utils:ensure-session-table :table-name "shiso_session")
+A model's table that is there isn't changed."
+  (store:ensure-session-table)
   (dolist (name (models:all-models))
     (mito:ensure-table-exists (models:model-class name))))
 
 (defun setup-database ()
   "Connect to the database, and make the tables that aren't there: the
-session table, and each model's. A table that is there isn't changed, so a
-changed model needs a migration. Then call the application's
+session table, and each model's. A model's table that is there isn't changed,
+so a changed model needs a migration. Then call the application's
 *AFTER-DATABASE*."
   (connect-database)
   (make-tables)
@@ -124,12 +124,13 @@ Return an alist of each model that has changes and its SQL statements."
   "Change the database's tables to match MODELS, model names such as
 'ARTICLE, or every model when there are none. A missing table is made. A
 column the model adds is added, and one it no longer has is dropped, with
-its data. Each table changes in its own transaction.
+its data. Each table changes in its own transaction. The session table is
+brought up to date too.
 
 Print each statement as it runs, and return the names of the models whose
 tables changed. Run SHOW-MIGRATIONS first to see the SQL without running it."
   (connect-database)
-  (utils:ensure-session-table :table-name "shiso_session")
+  (store:ensure-session-table)
   (let ((changed
           (loop for model in (migration-models models)
                 for class = (models:model-class model)

@@ -90,15 +90,14 @@ session and CSRF middleware. See [[file:../how-to/measure-request-time.org][how 
 The session middleware must precede CSRF so the CSRF layer can
 read the session from the env. Locale sits between them so a
 future session-stored locale could be read without reordering;
-v1 uses the =shiso_language= cookie. Session is Lack's
-=*lack-middleware-session*=, CSRF is =shiso/server:wrap-csrf=, and
+v1 uses the =shiso_language= cookie. Session is
+=shiso/auth/session-store:wrap-session=, CSRF is =shiso/server:wrap-csrf=, and
 locale is =shiso/i18n:wrap-locale=.
 
 See [[file:i18n.org][i18n]] for negotiation order and the
 =shiso-i18n= module.
 
-The session store is built by =shiso/auth/session:make-store= and
-shares Mito's current DBI connection. That means =mito:connect-toplevel=
+Sessions use Mito's current connection. That means =mito:connect-toplevel=
 must run before =wrap-app= — which it does, because =start= calls
 =wrap-app= but you have already called =mito:connect-toplevel= in
 your =setup-database=.
@@ -129,9 +128,15 @@ reads the body parameters. See [[file:uploads.org][Reference: uploads]].
 
 ** Session middleware (installed by =wrap-app=)
 
-Lack's =lack/middleware/session/store/dbi= store. Sessions are
-written to the =shiso_session= table; the cookie name is
-=lack.session= by default.
+Shiso keeps sessions in the =shiso_session= table. The cookie, named
+=lack.session=, holds only the session's ID. The env holds what Lack's
+session middleware puts there, so code written for Lack still works.
+
+- The server makes every ID. A cookie with an ID that isn't in the table
+  gets a new session with another ID.
+- A session ends 14 days after its last request, and 30 days after the
+  sign-in. See [[file:auth.org][Reference: auth]] for the settings.
+- A session that nothing is stored in isn't saved, and sends no cookie.
 
 The cookie is =HttpOnly=, so a script on the page can't read it, and
 =SameSite=Lax=. It is =Secure=, so that a browser sends it only over

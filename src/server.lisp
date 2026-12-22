@@ -1,6 +1,6 @@
 (defpackage #:shiso/server
   (:use #:cl)
-  (:local-nicknames (#:session #:shiso/auth/session)
+  (:local-nicknames (#:store #:shiso/auth/session-store)
                     (#:utils #:shiso/utils)
                     (#:errors #:shiso/errors)
                     (#:internal #:shiso/internal)
@@ -142,25 +142,7 @@ LACK/MIDDLEWARE/CSRF:CSRF-TOKEN still works in your code."
                 (funcall app env)
                 (funcall block-app env)))))))
 
-;;; The session cookie
-
-(defstruct (session-cookie-state
-            (:include lack/middleware/session/state/cookie:cookie-state)
-            (:constructor make-session-cookie-state))
-  "Lack's cookie state, but a streaming response keeps its shape.")
-
-(defmethod lack/middleware/session/state:finalize-state
-    ((state session-cookie-state) sid (res list) options)
-  "Lack's cookie state turns a streaming response's (status headers) into
-(status headers nil), a finished response with no body, when it adds the
-cookie. Keep the two-element shape, so that the server still hands back a
-writer."
-  (declare (ignore sid options))
-  (let ((result (call-next-method)))
-    (if (and (= (length res) 2) (consp result) (= (length result) 3)
-             (null (third result)))
-        (list (first result) (second result))
-        result)))
+;;; Sessions
 
 (defun sessionless-path-p (path prefixes)
   "True when PATH is under /static/, /__shiso/ (Shiso's own: the live-reload
@@ -184,14 +166,8 @@ session middleware, except under SESSIONLESS-PREFIXES and /static/. There a
 request has no session, so no session row is read or written, and no CSRF
 check: without a session, a forged request carries no login."
   (let ((with-session
-          (funcall lack/middleware/session:*lack-middleware-session*
-                   (i18n:wrap-locale
-                    (wrap-csrf (wrap-atomic-requests app)))
-                   :store (session:make-store)
-                   :state (make-session-cookie-state
-                           :httponly t
-                           :secure (and (settei:setting :session/cookie-secure) t))
-                   :keep-empty nil))
+          (store:wrap-session (i18n:wrap-locale (wrap-csrf (wrap-atomic-requests app)))
+                              :secure (and (settei:setting :session/cookie-secure) t)))
         (without-session (i18n:wrap-locale (wrap-atomic-requests app))))
     (lambda (env)
       (if (sessionless-path-p (getf env :path-info) sessionless-prefixes)

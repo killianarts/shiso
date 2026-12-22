@@ -108,8 +108,8 @@ in, and redirects to =shiso/auth:*post-login-redirect*=.
 A =GET /login= renders the form. =POST /login= validates against the
 DB:
 
-- On success: writes =:user-id= into the session, rotates the session
-  ID to prevent fixation, stamps =last-login-at=, and redirects to
+- On success: empties the session, writes =:user-id= into it, rotates
+  the session ID to prevent fixation, stamps =last-login-at=, and redirects to
   =?next=<url>= if present (only local paths are honoured -- absolute
   URLs are rejected to prevent open-redirect).
 - On failure: re-renders with "Invalid email or password." against

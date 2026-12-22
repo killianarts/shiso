@@ -35,8 +35,8 @@ individual subsystems.
 │   ├── mito + sxql   — ORM                            │
 │   ├── almighty-html — HTML DSL                       │
 │   ├── cl-pass       — password hashing               │
-│   ├── lack-middleware-session, -csrf — security      │
-│   ├── lack-session-store-dbi — DB-backed session     │
+│   ├── lack-middleware-csrf — security                │
+│   ├── marshal       — session data as text           │
 │   └── fluent + plurals — FTL catalogs, CLDR plurals  │
 ├──────────────────────────────────────────────────────┤
 │  SBCL                                                │

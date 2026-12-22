@@ -77,7 +77,8 @@ Imagine =GET /polls/3=:
    #+end_example
 
 2. *Session middleware* reads the =lack.session= cookie (if present),
-   loads the matching row from =shiso_session=, and installs:
+   loads the matching row from =shiso_session= unless it has expired, and
+   installs:
    - =:lack.session= → a hash table (the session state).
    - =:lack.session.options= → a plist for change-id / expire flags.
 

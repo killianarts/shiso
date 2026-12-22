@@ -15,14 +15,19 @@
                 #:find-user-by-id
                 #:set-password
                 #:check-password)
+  (:import-from #:shiso/auth/session-store
+                #:make-store
+                #:ensure-session-table
+                #:clear-expired-sessions)
   (:import-from #:shiso/auth/session
                 #:ensure-tables
-                #:make-store
                 #:session-value
                 #:delete-session
                 #:current-user
                 #:authenticatedp
                 #:login-user
+                #:update-session-auth-hash
+                #:*session-keys-kept-at-login*
                 #:logout-user
                 #:authenticate
                 #:reset-login-attempts)
@@ -63,11 +68,15 @@
    ;; Session
    #:ensure-tables
    #:make-store
+   #:ensure-session-table
+   #:clear-expired-sessions
    #:session-value
    #:delete-session
    #:current-user
    #:authenticatedp
    #:login-user
+   #:update-session-auth-hash
+   #:*session-keys-kept-at-login*
    #:logout-user
    #:authenticate
    #:reset-login-attempts

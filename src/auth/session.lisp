@@ -1,20 +1,17 @@
 (defpackage #:shiso/auth/session
   (:use #:cl)
   (:local-nicknames (#:user #:shiso/auth/user)
-                    (#:store #:lack/middleware/session/store/dbi)
+                    (#:store #:shiso/auth/session-store)
                     (#:req #:lack/request)
                     (#:settei #:almighty-settei)
                     (#:errors #:shiso/errors)
                     (#:i18n #:shiso/i18n)
                     (#:rate-limit #:shiso/rate-limit)
                     (#:internal #:shiso/internal))
+  (:import-from #:shiso/auth/session-store #:make-store)
   (:export
-   ;; Session model + table bootstrap
-   #:session
-   #:session-id
-   #:session-data
+   ;; Tables and the store
    #:ensure-tables
-   ;; Store factory
    #:make-store
    ;; Env-level accessors (rarely needed by callers)
    #:session-from-env
@@ -26,6 +23,8 @@
    #:current-user
    #:authenticatedp
    #:login-user
+   #:update-session-auth-hash
+   #:*session-keys-kept-at-login*
    #:logout-user
    #:authenticate
    #:reset-login-attempts))
@@ -33,43 +32,17 @@
 (in-package #:shiso/auth/session)
 
 ;;; ----------------------------------------------------------------------
-;;; Mito model — owns the DDL for the sessions table that Lack reads/writes.
-
-(mito:deftable session ()
-  ((id :col-type (:varchar 64)
-       :primary-key t
-       :initarg :id
-       :accessor session-id)
-   (session-data :col-type :text
-                 :initarg :session-data
-                 :accessor session-data))
-  (:auto-pk nil)
-  (:record-timestamps nil)
-  (:table-name "shiso_session"))
+;;; The tables.
 
 (defun ensure-tables ()
   "Ensure the user and session tables exist. Call after Mito is connected."
   (mito:ensure-table-exists 'user:user)
-  (mito:ensure-table-exists 'session))
-
-;;; ----------------------------------------------------------------------
-;;; Store factory.
-
-(defun make-store ()
-  "Build a Lack DBI session store that reuses Mito's current connection.
-Mito must be connected (mito:connect-toplevel) before the store is used."
-  (store:make-dbi-store
-   :connector (lambda () mito.connection:*connection*)
-   :disconnector nil
-   :table-name "shiso_session"
-   :data-column-name "session_data"
-   :id-column-name "id"))
+  (store:ensure-session-table))
 
 ;;; ----------------------------------------------------------------------
 ;;; Env-level helpers — operate directly on the Clack env plist.
 ;;; The session middleware writes :lack.session (hash table) and
-;;; :lack.session.options (plist) into env. We store our memoized
-;;; current-user under :shiso.current-user.
+;;; :lack.session.options (plist) into env.
 
 (defun session-from-env (env)
   (getf env :lack.session))
@@ -77,12 +50,33 @@ Mito must be connected (mito:connect-toplevel) before the store is used."
 (defun session-options-from-env (env)
   (getf env :lack.session.options))
 
+(defun session-auth-hash (user)
+  "What a session keeps to show that USER signed in with the password USER
+has now: a hash of the stored password hash, so that the session doesn't hold
+that one. A new password gives another."
+  (ironclad:byte-array-to-hex-string
+   (ironclad:digest-sequence
+    :sha256
+    (trivial-utf-8:string-to-utf-8-bytes
+     (format nil "shiso-session:~A" (user:user-password-hash user))))))
+
+(defun session-auth-hash-valid-p (session user)
+  (let ((hash (gethash :auth-hash session)))
+    (and (stringp hash)
+         (ironclad:constant-time-equal
+          (trivial-utf-8:string-to-utf-8-bytes hash)
+          (trivial-utf-8:string-to-utf-8-bytes (session-auth-hash user))))))
+
 (defun current-user-from-env (env)
-  "Return the authenticated, active user attached to ENV, or NIL."
+  "Return the authenticated, active user attached to ENV, or NIL. A session
+from before the user's password last changed is signed out."
   (let* ((session (session-from-env env))
          (user-id (and session (gethash :user-id session)))
          (u (and user-id (user:find-user-by-id user-id))))
-    (and u (user:user-is-active u) u)))
+    (and u
+         (user:user-is-active u)
+         (session-auth-hash-valid-p session u)
+         u)))
 
 ;;; ----------------------------------------------------------------------
 ;;; Per-request API.
@@ -100,21 +94,51 @@ Mito must be connected (mito:connect-toplevel) before the store is used."
 (defun authenticatedp ()
   (not (null (current-user))))
 
+(defun change-session-id (env)
+  "Give ENV's session a new ID when the request ends."
+  (let ((opts-cell (cdr (member :lack.session.options env))))
+    (when opts-cell
+      (setf (getf (car opts-cell) :change-id) t))))
+
+(defvar *session-keys-kept-at-login* '()
+  "The session keys that LOGIN-USER keeps, such as (:cart). It removes every
+other, so that what someone else stored in this browser's session, or a
+previous user of it, doesn't follow USER.")
+
 (defun login-user (user)
-  "Mark USER as logged in. Rotates the session ID and stamps the user's
-last-login-at. Subsequent calls to `current-user' in this request return
-USER."
+  "Mark USER as logged in, and stamp the user's last-login-at. Subsequent
+calls to `current-user' in this request return USER.
+
+The session starts afresh, with a new ID and a new CSRF token. Its values are
+removed, except those whose keys *SESSION-KEYS-KEPT-AT-LOGIN* lists."
   (let* ((env (request-env))
          (session (session-from-env env)))
     (unless session
-      (error "No session in env. Is lack-middleware-session installed?"))
-    (setf (gethash :user-id session) (mito:object-id user))
-    ;; Rotate session id on login to prevent fixation.
-    (let ((opts-cell (cdr (member :lack.session.options env))))
-      (when opts-cell
-        (setf (getf (car opts-cell) :change-id) t)))
+      (error "No session in env. Is Shiso's session middleware installed?"))
+    (let ((kept (loop for key in *session-keys-kept-at-login*
+                      for (value present) = (multiple-value-list (gethash key session))
+                      when present
+                        collect (cons key value))))
+      (clrhash session)
+      (loop for (key . value) in kept
+            do (setf (gethash key session) value)))
+    (setf (gethash :user-id session) (mito:object-id user)
+          (gethash :auth-hash session) (session-auth-hash user))
+    ;; A new ID, to prevent fixation.
+    (change-session-id env)
     (user:touch-last-login user)
     user))
+
+(defun update-session-auth-hash (user)
+  "Keep USER signed in to the current session after a password change. Call it
+after `set-password' in a page where users change their own password. Their
+other sessions, on other devices, are signed out. The session gets a new ID."
+  (let* ((env (request-env))
+         (session (session-from-env env)))
+    (when session
+      (setf (gethash :auth-hash session) (session-auth-hash user))
+      (change-session-id env)))
+  user)
 
 (defun request-session ()
   "The current request's session hash table, or NIL when the request has

@@ -14,6 +14,7 @@
    ;; CSRF-protected module requests
    #:call-module
    #:csrf-token-in
+   #:sign-in
    ;; Filesystem & temp dirs
    #:write-text-file
    #:with-temp-dir
@@ -128,6 +129,12 @@ CONTENT-TYPE DATA) for a file, where DATA is a string or a vector of bytes."
   "Run BODY with shiso:*request* bound to a request made from ENV."
   `(let ((shiso/requests:*request* (lack/request:make-request ,env)))
      ,@body))
+
+(defun sign-in (session user-id user)
+  "Make SESSION, a hash table, one that USER, whose ID is USER-ID, signed in to."
+  (setf (gethash :user-id session) user-id
+        (gethash :auth-hash session) (shiso/auth/session::session-auth-hash user))
+  session)
 
 (defun call-module (name path session &key (method :GET) params multipart)
   "Request PATH from the module NAME behind the CSRF middleware, as a

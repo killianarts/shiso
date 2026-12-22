@@ -29,7 +29,6 @@
    #:json-response
    #:xml-response
    #:html-fragment-response
-   #:ensure-session-table
    #:canonicalize-path
    #:canonicalize-redirect-url
    #:safe-next-url))
@@ -216,31 +215,3 @@ client can write any Host header, so other hosts are ignored."
    (shiso:absolute-url \"/static/img/preview.png\")
    → \"https://example.com/static/img/preview.png\""
   (concatenate 'string (site-origin) path))
-
-(defun ensure-session-table (&key (table-name "shiso_session")
-                               (id-column-name "id")
-                               (data-column-name "session_data")
-                               (connection nil))
-  "Creates the session table (IF NOT EXISTS) used by Lack's DBI session store
-(typically configured via shiso/auth/session or directly with
-lack.middleware.session).
-
-SHISO:SETUP-DATABASE, which SHISO:START calls, calls it: the lack dbi store
-does not create its backing table itself.
-
-Example:
-  (shiso:ensure-session-table)  ; uses default \"shiso_session\"
-  (shiso:ensure-session-table :table-name \"sessions\")
-
-The table schema matches what lack/session/store/dbi expects:
-  id TEXT PRIMARY KEY, session_data TEXT, created_at TEXT, updated_at TEXT
-"
-  (let ((conn (or connection mito:*connection*)))
-    (unless conn
-      (error "No active database connection. Call mito:connect-toplevel first, or pass :connection."))
-    (dbi:do-sql conn
-      (format nil "CREATE TABLE IF NOT EXISTS ~A (~A TEXT PRIMARY KEY, ~A TEXT, created_at TEXT, updated_at TEXT)"
-              table-name
-              id-column-name
-              data-column-name))
-    t))

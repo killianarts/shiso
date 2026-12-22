@@ -1234,6 +1234,7 @@ database. TITLE is text, PHOTO is a required file, ATTACHMENT an optional one."
 (defclass upload-test-staff () ())
 (defmethod shiso/auth/user:user-is-staff ((user upload-test-staff)) t)
 (defmethod shiso/auth/user:user-is-active ((user upload-test-staff)) t)
+(defmethod shiso/auth/user:user-password-hash ((u upload-test-staff)) "hash")
 
 (defmacro with-photo-admin (&body body)
   "Run BODY as a staff user with PHOTO-RECORD in the admin."
@@ -1253,7 +1254,7 @@ database. TITLE is text, PHOTO is a required file, ATTACHMENT an optional one."
 
 (defun staff-session ()
   (let ((session (make-hash-table :test 'equal)))
-    (setf (gethash :user-id session) 1)
+    (th:sign-in session 1 (make-instance 'upload-test-staff))
     session))
 
 (defun admin-multipart-post (form-path post-path parts)

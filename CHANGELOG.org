@@ -57,6 +57,15 @@ guessing.
 - The =:shiso/allowed-hosts= setting, for the hosts that =absolute-url=
   may take from a request. By default, it holds the host of
   =:shiso/site-origin=, and in development this machine too.
+- Sessions that end: 14 days after the last request, and 30 days after the
+  sign-in. Change the limits with =:session/idle-timeout= and
+  =:session/absolute-timeout=.
+- The =clearsessions= command, and =clear-expired-sessions=, delete the
+  expired sessions whose browsers never came back.
+- =update-session-auth-hash= keeps users signed in on the device where
+  they change their password.
+- =*session-keys-kept-at-login*= lists the session values that signing in
+  keeps, such as a cart.
 
 ** Fixed
 
@@ -69,6 +78,16 @@ guessing.
   their scheme.
 - *Security.* A client could fill the server's memory with made-up
   languages or form field names. Shiso no longer interns them.
+- *Security.* Shiso accepted a session ID that a client made up, so an
+  attacker could choose the ID of a victim's session before sign-in. The
+  server now makes every ID.
+- *Security.* A session never expired, and its cookie lasted 125 years.
+- *Security.* A new password left the user's other devices signed in. It
+  now signs them out.
+- *Security.* The CSRF token stayed the same after sign-in.
+- *Security.* Someone able to write to the session table could run code in
+  the server.
+- A slow request could bring back a session that a sign-out had deleted.
 - A very long =q= value in =Accept-Language= no longer causes an error.
 - Languages with the same =q= in =Accept-Language= keep the header's
   order.
@@ -94,8 +113,20 @@ guessing.
    =:server/trusted-proxies= holds your proxy.
 5. If you call =shiso/i18n:parse-accept-language=, expect strings such as
    ="en-us"= in place of keywords.
-6. If you look up a field from =parse-body-params= with a keyword made
-   while the program runs, look for its string name too.
+6. Everyone signs in again after the upgrade. Shiso replaces the
+   =shiso_session= table, and its values are lost, when the server starts
+   or you run =migrate=. Deploy at a quiet time.
+7. Signing in now empties the session. If visitors must keep a value, such
+   as a cart, add its key to =shiso:*session-keys-kept-at-login*=.
+8. If a page lets users change their own password, call
+   =shiso:update-session-auth-hash= after =shiso:set-password=. Otherwise
+   the page signs them out.
+9. Run =<app> clearsessions= once a day.
+10. If you pass =:table-name= or a column name to
+    =shiso:ensure-session-table=, make that table yourself. The function
+    now makes only =shiso_session=.
+11. If you look up a field from =parse-body-params= with a keyword made
+    while the program runs, look for its string name too.
 
 ** Changed
 

@@ -91,20 +91,38 @@ different middleware stack outside of =wrap-app=.
 
 ** Session ID rotation on login
 
-=login-user= sets =:change-id= in the session options. Lack's
-session middleware sees the flag at response finalize and rotates
-the session ID. The cookie carries the new ID; the old session row
-is replaced.
+=login-user= empties the session and gives it a new ID. The cookie carries
+the new ID, and the new row replaces the old one.
 
-Why: a "session fixation" attack works when an attacker hands the
-victim a known session ID, waits for the victim to authenticate,
-then re-uses the same ID. Rotating on login means the attacker's
-known ID stops working the moment the victim logs in.
+This prevents "session fixation". In that attack, someone gives a victim a
+session ID they know, and waits for the victim to sign in. Shiso stops it
+twice:
 
-There's no equivalent rotation on logout — the session is /expired/
-instead (the cookie is unset, the row deleted). An attacker who
-captured the cookie before logout still can't re-use it, because
-the row is gone.
+- The server ignores an ID that it didn't make, so an attacker can't
+  invent one.
+- An ID that the attacker got from the server stops working when the
+  victim signs in.
+
+Emptying the session also protects the victim from values that the
+attacker stored in it.
+
+** A session ends
+
+A stolen cookie would otherwise work forever. A session ends after 14 days
+without a request, and after 30 days in any case. The server keeps both
+limits, because a thief doesn't have to obey a cookie's expiry date.
+
+** A new password signs out every device
+
+Users change a password when they think someone else knows it. That
+person may be signed in already. Each session holds a hash that stands for
+the password at sign-in, and =current-user= compares it on each request.
+
+** Logout
+
+On logout, the session is deleted: the browser drops the cookie, and the
+row is gone. An attacker who
+captured the cookie before logout can't re-use it.
 
 ** =next=-URL guarded against open redirect
 
@@ -191,7 +209,8 @@ src/auth/
 ├── package.lisp          — top-level :export re-exports
 ├── password.lisp         — hash/verify wrappers
 ├── user.lisp             — Mito model + CRUD helpers
-├── session.lisp          — Mito session model, store factory, current-user
+├── session-store.lisp    — the session table, middleware and cookie
+├── session.lisp          — current-user, login-user, sign-in limits
 ├── guards.lisp           — spec evaluator, route guard checker, macros
 ├── changesets.lisp       — login and signup changesets
 ├── components.lisp       — the login and signup pages

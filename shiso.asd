@@ -20,7 +20,9 @@
                :lack-response
                :lack-middleware-static
                :lack-middleware-session
-               :lack-session-store-dbi
+               ;; Session data as text
+               :marshal
+               :cl-base64
                :lack-middleware-csrf
                :lack-app-file
                ;; JSON: Datastar signals, HTMX triggers
@@ -169,6 +171,7 @@
                  (:module "auth" :serial t
                   :components ((:file "password")
                                (:file "user")
+                               (:file "session-store")
                                (:file "session")
                                (:file "guards")
                                (:file "changesets")
@@ -215,6 +218,7 @@
                  (:file "changesets")
                  (:file "admin")
                  (:file "auth")
+                 (:file "sessions")
                  (:file "static")
                  (:file "cache")
                  (:file "cdn")
@@ -242,6 +246,7 @@
                                    :shiso/t/changesets
                                    :shiso/t/admin
                                    :shiso/t/auth
+                                   :shiso/t/sessions
                                    :shiso/t/static
                                    :shiso/t/cache
                                    :shiso/t/cdn

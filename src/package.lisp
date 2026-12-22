@@ -119,6 +119,10 @@
                 #:set-password
                 #:check-password
                 #:ensure-tables
+                #:ensure-session-table
+                #:clear-expired-sessions
+                #:update-session-auth-hash
+                #:*session-keys-kept-at-login*
                 #:current-user
                 #:authenticatedp
                 #:login-user
@@ -322,7 +326,6 @@
                 #:json-response
                 #:xml-response
                 #:html-fragment-response
-                #:ensure-session-table
                 #:canonicalize-path
                 #:canonicalize-redirect-url
                 #:safe-next-url)
@@ -748,6 +751,9 @@
    #:set-password
    #:check-password
    #:ensure-tables
+   #:clear-expired-sessions
+   #:update-session-auth-hash
+   #:*session-keys-kept-at-login*
    #:current-user
    #:authenticatedp
    #:login-user

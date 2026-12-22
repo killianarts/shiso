@@ -50,6 +50,7 @@ your application's code and database. Call =shiso:run-cli= from your
 =main= function to dispatch them.
 
 | =createsuperuser [EMAIL]=                | Create or promote a staff user           |
+| =clearsessions=                          | Delete expired sessions                  |
 | =settings [--changed]=                   | List the settings and their values       |
 | =migrate [--dry-run] [MODEL]...=         | Change the tables to match the models    |
 | =collect-static [--hash] [--target DIR]= | Copy static files into one directory     |

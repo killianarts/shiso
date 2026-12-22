@@ -170,6 +170,15 @@ is always =HttpOnly=. If browsers must also reach the site over http,
 for example a health check that signs in, set
 =SHISO_SESSION_COOKIE_SECURE=false=.
 
+** Expired sessions
+
+Shiso deletes an expired session when its browser comes back. To delete
+the others, run =clearsessions= once a day, for example from cron:
+
+#+begin_src sh
+0 4 * * * cd /opt/myapp && ./myapp clearsessions
+#+end_src
+
 ** The client's address
 
 Behind the reverse proxy, every request connects from the proxy's

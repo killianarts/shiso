@@ -20,8 +20,7 @@ End state after following this guide:
 - Shiso checked out and loadable in your image.
 - A reachable database (Postgres, SQLite, or MySQL — anything Mito
   supports).
-- =cl-pass=, =lack-middleware-session=, =lack-session-store-dbi=, and
-  =lack-middleware-csrf= available. They are already in
+- =cl-pass=, =marshal= and =lack-middleware-csrf= available. They are already in
   =shiso.asd='s =:depends-on=; if your =vendored/= tree is missing
   them, run =vend get=.
 
@@ -224,10 +223,12 @@ You forgot Step 3. Call =(shiso/auth:ensure-tables)= after
 
 ** Login succeeds but every subsequent request is anonymous
 
-The session middleware needs a store backed by the /same/ DBI
-connection Mito is using. =shiso/auth/session:make-store= reads
-=mito.connection:*connection*=, so make sure Mito is connected
+Sessions use Mito's connection. Make sure that Mito is connected
 /before/ =shiso:start= runs.
+
+If the cookie is =Secure= and you open the site over plain http, the
+browser doesn't send it back. See =:session/cookie-secure= in
+[[file:../reference/server.org][Reference: server]].
 
 ** Every POST returns 403
 
@@ -251,7 +252,7 @@ library twice (quicklisp + =vendored/=), not from the auth code.
 
 - Password reset by email (no mailer yet).
 - Email verification.
-- Remember-me / persistent cookies.
+- A "remember me" checkbox.
 - Permission objects beyond =is-staff=.
 
 For background and rationale, see =AUTHENTICATION-TUTORIAL.org=. For
