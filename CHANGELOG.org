@@ -96,11 +96,10 @@ guessing.
 - *Security.* Someone able to write to the session table could run code in
   the server.
 - *Security.* The time a sign-in took revealed whether an email address had
-  an account.
+  an account. An account from Shiso 1.0 still answers faster until its owner
+  signs in once.
 - *Security.* A very long password could keep the server busy. The limit
   is now 1024 characters.
-- *Security.* A client without a session cookie never reached a
-  =:by :session= rate limit. It now counts by address.
 - *Security.* A request body sent in chunks had no size limit. It now gets
   a 413 past =:uploads/max-request-bytes=. Woo also stores less of a large
   body before it refuses.
@@ -164,7 +163,8 @@ guessing.
     #+end_src
 
     Merge or rename those accounts. Until then, an address typed exactly as
-    stored finds its own account, and any other spelling finds the oldest.
+    stored finds its own account. Any other spelling finds the account in
+    lowercase, or else the oldest.
 13. If your code uses =cl-pass=, add it to your own system's =:depends-on=.
     Shiso no longer loads it.
 14. If your own controller calls =authenticate= or =hash-password=, add
@@ -173,9 +173,6 @@ guessing.
 15. If a symbolic link in =static/= or in =:uploads/root= leads outside that
     directory, replace it with the files. Shiso no longer follows it. The
     directory itself may still be a link.
-16. If you define a =rate-limit-store= subclass, add methods on
-    =store-release= and =store-reset-prefix=. Set
-    =*login-rate-limit-store*= too.
 
 ** Changed
 

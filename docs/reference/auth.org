@@ -39,7 +39,8 @@ Sign-in replaces a hash that needs it, while it knows the password.
 | =:auth/password-iterations=  | =2=     | Passes over that memory              |
 
 The defaults are the ones OWASP recommends. Raise them if your server can
-afford it. Existing users move to the new values as they sign in.
+afford it. Existing users move to the new values as they sign in. That gives them a
+new hash, so it signs out their other devices.
 
 * User model
 
@@ -56,7 +57,7 @@ afford it. Existing users move to the new values as they sign in.
 
 ** Constructors and lookups
 
-| =(make-user EMAIL PLAINTEXT-PASSWORD &key (is-active t) (is-staff nil))= | create + persist a user, hashing the password |
+| =(make-user EMAIL PLAINTEXT-PASSWORD &key (is-active t) (is-staff nil) password-hash)= | create + persist a user, hashing the password unless you pass =password-hash= |
 | =(find-user-by-email EMAIL)= | user with =EMAIL=, in any letter case, or =NIL= |
 | =(normalize-email EMAIL)=    | =EMAIL= as =make-user= stores it: lowercase, without outer spaces |
 | =(find-user-by-id ID)=       | by primary key or =NIL=          |
@@ -231,7 +232,9 @@ user or =NIL=. /Does not log in/ — caller decides whether to call
 =login-user=.
 
 It hashes a password in every case. So the time it takes doesn't reveal
-whether an address has an account. On success, it replaces a hash that
+whether an address has an account. An account with a PBKDF2 hash from
+Shiso 1.0 is the exception: it answers faster until its next sign-in. On
+success, =authenticate= replaces a hash that
 =password-needs-rehash-p= is true for.
 
 Give a route that calls =authenticate= the option =:atomic nil=. Then no

@@ -101,14 +101,14 @@ absurd work."
                   (list :argon2id (decode-base64 salt) (decode-base64 digest)
                         memory iterations)))))
           (destructuring-bind (&optional name iterations salt digest)
-              (matches "\\APBKDF2\\$(SHA1|SHA256|SHA512):([0-9]{1,8})\\$((?:[0-9a-f]{2})+)\\$((?:[0-9a-f]{2})+)\\z")
+              (matches "(?i)\\APBKDF2\\$(SHA1|SHA256|SHA512):([0-9]{1,8})\\$((?:[0-9a-f]{2})+)\\$((?:[0-9a-f]{2})+)\\z")
             (when (and digest (plusp (parse-integer iterations)))
               (list :pbkdf2
                     (ironclad:hex-string-to-byte-array salt)
                     (ironclad:hex-string-to-byte-array digest)
                     (cdr (assoc name '(("SHA1" . :sha1) ("SHA256" . :sha256)
                                        ("SHA512" . :sha512))
-                                :test #'string=))
+                                :test #'string-equal))
                     (parse-integer iterations))))))))
 
 (defun verify-password (plaintext hash)

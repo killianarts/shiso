@@ -46,12 +46,14 @@ address can't have two accounts, and people may type it either way."
   (string-downcase
    (string-trim '(#\Space #\Tab #\Newline #\Return #\Page #\No-break_space) email)))
 
-(defun make-user (email plaintext-password &key (is-active t) (is-staff nil))
+(defun make-user (email plaintext-password &key (is-active t) (is-staff nil) password-hash)
   "Create and persist a new user. Stores EMAIL normalized, and hashes
-PLAINTEXT-PASSWORD before storing."
+PLAINTEXT-PASSWORD before storing. PASSWORD-HASH, from HASH-PASSWORD, takes its
+place when you hash the password first, such as before a transaction."
   (mito:create-dao 'user
                    :email (normalize-email email)
-                   :password-hash (pw:hash-password plaintext-password)
+                   :password-hash (or password-hash
+                                      (pw:hash-password plaintext-password))
                    :is-active is-active
                    :is-staff is-staff))
 

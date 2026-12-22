@@ -7,6 +7,7 @@
                     (#:auth-changesets #:shiso/auth/changesets)
                     (#:session #:shiso/auth/session)
                     (#:user #:shiso/auth/user)
+                    (#:pw #:shiso/auth/password)
                     (#:guards #:shiso/auth/guards)
                     (#:errors #:shiso/errors)
                     (#:i18n #:shiso/i18n))
@@ -93,12 +94,14 @@
 (defun sign-up (changeset)
   "Make the user that CHANGESET describes, and sign them in. Return NIL, with an
 error in CHANGESET, when another request has just taken the email address."
-  (let ((email (cs:cleaned-value changeset 'email)))
+  (let ((email (cs:cleaned-value changeset 'email))
+        ;; Before the transaction, since it's slow.
+        (hash (pw:hash-password (cs:cleaned-value changeset 'password))))
     (handler-case
         ;; Both or neither: the route has no transaction of its own.
         (dbi:with-transaction mito:*connection*
           (session:login-user
-           (user:make-user email (cs:cleaned-value changeset 'password))))
+           (user:make-user email nil :password-hash hash)))
       ;; Not DBI:DBI-ERROR: the SQLite driver lets some of its own errors out.
       (error (condition)
         (unless (user:find-user-by-email email)

@@ -48,6 +48,10 @@
   (assert-true (pw:verify-password "password" *reference-hash*))
   (assert-false (pw:verify-password "Password" *reference-hash*))
   (assert-true (pw:verify-password "correct horse" *shiso-1-hash*))
+  ;; Older versions of Ironclad write the digest's name in lowercase.
+  (assert-true (pw:verify-password "correct horse"
+                                   (concatenate 'string "PBKDF2$sha256"
+                                                (subseq *shiso-1-hash* 13))))
   (assert-false (pw:verify-password "correct horsf" *shiso-1-hash*)))
 
 (define-test password-hashing-uses-the-settings ()
@@ -425,25 +429,41 @@ against fresh rate limits, so tests run again in one image don't reach them."
           (assert-false (gethash :user-id session)))))
     (assert-eql 1 (mito:count-dao 'user:user))))
 
-(define-test sign-in-hashes-outside-a-transaction ()
-  (with-users
-    (user:make-user "bob@example.com" "secretpass1")
-    (let ((seen '()))
-      (th:with-stubbed-functions
-          ((user:check-password (lambda (user password)
-                                  (declare (ignore user password))
-                                  (push (and (dbi:in-transaction mito:*connection*) t) seen)
-                                  nil)))
-        (let* ((name (eval '(shiso:define-application atomic-auth-app ()
-                             (:modules ("/account" shiso-auth)))))
-               (app (shiso/server::wrap-atomic-requests (symbol-value name))))
-          (dolist (path '("/account/login" "/account/login/"))
-            (funcall app (th:make-test-env
-                          path :method :POST :session (new-session)
-                          :body (th:form-body '(("email" . "bob@example.com")
-                                                ("password" . "secretpass1"))))))))
-      ;; The second path redirects, without the slash.
-      (assert-equal '(nil) seen))))
+(define-test sign-in-and-sign-up-hash-outside-a-transaction ()
+  (th:with-memory-db (:tables (user:user) :session-table t)
+    (th:with-isolated-registries (:rate-limits)
+      (user:make-user "bob@example.com" "secretpass1")
+      (pw:verify-dummy-password "a")
+      (let* ((seen '())
+             (argon2id #'pw::argon2id)
+             (name (eval '(shiso:define-application atomic-auth-app ()
+                           (:modules ("/account" shiso-auth)))))
+             ;; Every middleware, as SHISO:START has it.
+             (app (shiso/server::wrap-app (symbol-value name)))
+             (*error-output* (make-broadcast-stream)))
+        (flet ((submit-form (path params)
+                 (let* ((page (funcall app (th:make-test-env path)))
+                        (cookie (th:response-header page :set-cookie))
+                        (cookie (subseq cookie 0 (position #\; cookie))))
+                   (setf seen '())
+                   (th:response-status
+                    (funcall app (th:make-test-env
+                                  path :method :POST :headers (list "cookie" cookie)
+                                  :body (th:form-body
+                                         (acons "_csrf_token"
+                                                (th:csrf-token-in page) params))))))))
+          (th:with-stubbed-functions
+              ((pw::argon2id (lambda (&rest arguments)
+                               (push (and (dbi:in-transaction mito:*connection*) t) seen)
+                               (apply argon2id arguments))))
+            (assert-eql 302 (submit-form "/account/login"
+                                         '(("email" . "bob@example.com")
+                                           ("password" . "secretpass1"))))
+            (assert-equal '(nil) seen)
+            (assert-eql 302 (submit-form "/account/signup"
+                                         (signup-params "eve@example.com" "secretpass2")))
+            (assert-equal '(nil) seen)
+            (assert-true (shiso:authenticate "eve@example.com" "secretpass2"))))))))
 
 ;;; ----------------------------------------------------------------------
 ;;; Routing — auth module is registered and admin module carries the
