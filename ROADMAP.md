@@ -23,10 +23,15 @@ within each section appear in rough priority order.
   `purge-cache` and `email-queue` included
 - **Sessions & CSRF** -- session and CSRF middleware in the standard
   stack; `session-value` and `delete-session`; `:sessions nil` to mount a
-  module without sessions
-- **Authentication & Authorization** -- a `user` model with password
-  hashing; `authenticate`, `login-user`, `logout-user` and
-  `current-user`; the `login-required` and `staff-required` guards
+  module without sessions; idle and absolute time limits; the
+  `clearsessions` command
+- **Authentication & Authorization** -- a `user` model with Argon2id
+  password hashes; `authenticate`, `login-user`, `logout-user` and
+  `current-user`; the `login-required` and `staff-required` guards; a new
+  password signs out every other device
+- **Request Safety** -- `:shiso/allowed-hosts` for the links that Shiso
+  builds; redirects that stay on your site; a size limit on every request
+  body; static files and uploads that stay inside their directories
 - **Error Handling** -- `define-error-page`; the right status for every
   error; JSON and HTMX responses; `:debugp :repl` in development
 - **Internationalization** -- `shiso:translate`, the request locale,
@@ -66,13 +71,27 @@ within each section appear in rough priority order.
   Hunchentoot and Woo; CSRF tokens in the `X-CSRF-Token` header
 - **Rate Limiting** -- `define-rate-limit` and a `:rate-limit` option on
   modules and routes, with exact `Retry-After` headers; limits on failed
-  sign-in attempts per account and per client address; client addresses
-  read safely behind trusted proxies
+  sign-in attempts per account, per client address and for both
+  together; client addresses read safely behind trusted proxies
 
 ## Near-term
 
+### Security Headers
+- Middleware in the standard stack for `Strict-Transport-Security`,
+  `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`
+- An optional Content Security Policy. Shiso's own pages first need to
+  move their inline styles and event handlers into files
+
+### Host and Origin Protection
+- A 400 for a request whose `Host` isn't in `:shiso/allowed-hosts`
+- A check of `Origin` and `Sec-Fetch-Site` on unsafe requests, beside the
+  CSRF token
+- Optional CORS headers for an API that other sites call
+
 ### Signed Tokens and URLs
 - Sign and verify values with the secret key, with an expiry time
+- Fallback keys, so you can change the secret key without breaking the
+  links you have sent
 - Signed URLs for links that must not be guessed or altered, such as
   downloads and unsubscribe links
 - The base for password reset and email verification
@@ -82,10 +101,12 @@ within each section appear in rough priority order.
 - Email verification at signup
 - Both waited on a mailer, which Shiso now has
 
-### Security Headers
-- Middleware in the standard stack for `Strict-Transport-Security`,
-  `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`
-- An optional Content Security Policy
+### Stronger Accounts
+- A check of new passwords against a list of common ones
+- Hooks for sign-in, sign-out and failed attempts, such as for an audit
+  log or an email about a new device
+- A list of a user's active sessions, and a way to end each one
+- A guard that asks for the password again before a sensitive action
 
 ### Pagination
 - A public pagination helper for your own list pages, drawn from the
@@ -96,8 +117,8 @@ within each section appear in rough priority order.
 ### Background Tasks
 - A general task queue, grown from the email queue's SQLite store,
   background worker and retries
-- Scheduled tasks, such as removing orphaned uploads, deleting expired
-  sessions and rebuilding sitemaps
+- Scheduled tasks, such as removing orphaned uploads, running
+  `clearsessions` and rebuilding sitemaps
 - A command to list and retry tasks, like `email-queue`
 
 ### Testing Utilities
@@ -122,6 +143,7 @@ within each section appear in rough priority order.
 - A generated `robots.txt` that points to the sitemap
 
 ### Management Commands
+- `check --deploy`: a report of settings that are unsafe in production
 - `shell`: a REPL with your application loaded
 - `new-deploy`: deploy scaffolding, such as a Caddyfile and a `.env`
   file (stubbed today)
@@ -130,6 +152,10 @@ within each section appear in rough priority order.
 
 ### Caching
 - An application key-value cache with in-memory and Redis backends
+
+### Shared Rate Limits
+- A store that keeps rate limits and failed sign-in attempts in a
+  database, for several servers and across restarts
 
 ### Permissions
 - Groups and permissions beyond `is-staff`, to give staff users limited
