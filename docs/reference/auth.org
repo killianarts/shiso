@@ -237,23 +237,30 @@ whether an address has an account. On success, it replaces a hash that
 Give a route that calls =authenticate= the option =:atomic nil=. Then no
 database transaction stays open during the hashing.
 
-It counts failed attempts per email address and per client address.
-Past either limit, it signals =shiso:too-many-requests= with
-=Retry-After=, and doesn't check the password.
+It counts failed attempts in three ways: per client address and email
+address together, per email address, and per client address. Past any
+limit, it signals =shiso:too-many-requests= with =Retry-After=, and
+doesn't check the password.
 
+- Someone else's failures use up their own attempts on an account, not
+  yours. The limit per email address is higher, and stops an attacker who
+  has many addresses.
 - The email address is compared without case and outer spaces.
 - An address without an account counts like any other. So the limit
   doesn't reveal which addresses have accounts.
-- Each attempt takes one of the email address's attempts before the
-  password is checked. So parallel attempts on one account can't
-  check more passwords than the limit allows.
-- A success clears the email address's count. The client address's
-  count stays, so signing in to a spare account doesn't clear it.
+- Each attempt is counted before the password is checked, and taken back
+  if it succeeds. So parallel attempts can't check more passwords than
+  the limits allow.
+- A success clears the count of the two addresses together. The other
+  counts keep their earlier failures.
 - The client address counts as =address-bucket= gives it: an IPv6
   client counts as its /64 network.
 - =CLIENT-ADDRESS= defaults to =(shiso:client-address)= for the current
-  request. Without one, only the per-email limit applies.
+  request. Without one, attempts on an email address share one count.
 - With =:rate-limit nil=, nothing is counted or checked.
+
+The counts are in =shiso:*login-rate-limit-store*=, apart from those of
+routes. So a flood of requests to other routes can't unlock an account.
 
 Your own controller can call =authenticate= without catching the
 condition. The error middleware then answers with a 429 page, or with
@@ -266,19 +273,21 @@ problem details for a JSON client.
 #+end_src
 
 Forget the failed attempts counted for =EMAIL=, for the client address
-=IP=, or both. Use it to unlock an account at once.
+=IP=, or both. =EMAIL= covers attempts from every client address. Use it
+to unlock an account at once.
 
 ** Settings for failed attempts
 
 | Setting                       | Default | Meaning                                                    |
 |-------------------------------+---------+------------------------------------------------------------|
-| =:auth/login-account-limit=   | =5=     | Failed attempts one email address may have in its window   |
-| =:auth/login-account-window=  | =900=   | That window, in seconds                                    |
+| =:auth/login-account-limit=   | =5=     | Failed attempts one client address may have on one email address |
+| =:auth/login-account-total-limit= | =30= | Failed attempts one email address may have, from all client addresses |
+| =:auth/login-account-window=  | =900=   | The window of both, in seconds                             |
 | =:auth/login-ip-limit=        | =20=    | Failed attempts one client address may have in its window  |
 | =:auth/login-ip-window=       | =900=   | That window, in seconds                                    |
 
 A limit of 0 turns that limit off. =:rate-limit/enabled nil= turns off
-both. See [[file:rate-limiting.org][reference: rate limiting]].
+all three. See [[file:rate-limiting.org][reference: rate limiting]].
 
 * Guards
 

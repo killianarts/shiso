@@ -126,16 +126,18 @@ Shiso still adds the =Retry-After= header to your page.
 
 * Tune the sign-in limits
 
-=shiso:authenticate= counts failed attempts in two ways:
+=shiso:authenticate= counts failed attempts in three ways:
 
-- Per email address: 5 failures in 15 minutes lock that address.
+- Per client address and email address together: 5 failures in 15 minutes
+  lock that client out of that account.
+- Per email address: 30 failures in 15 minutes, from any clients, lock
+  that account for everyone.
 - Per client address: 20 failures in 15 minutes lock that client out
   of every account.
 
 A locked attempt fails at once, without checking the password. The
 built-in =/login= page shows the reason and answers with a 429.
-Signing in clears the email address's count, but not the client
-address's.
+Signing in clears the first count, but not the other two.
 
 Change the limits in your settings:
 

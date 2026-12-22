@@ -294,6 +294,9 @@ Each spec in SPECS may be:
                               shiso/rate-limit:*rate-limits*)
                      copy))
                  bindings)
+           (push `(shiso/rate-limit:*login-rate-limit-store*
+                   (make-instance 'shiso/rate-limit:memory-rate-limit-store))
+                 bindings)
            (push `(shiso/rate-limit:*rate-limit-store*
                    (make-instance 'shiso/rate-limit:memory-rate-limit-store))
                  bindings))

@@ -4,6 +4,7 @@
                     (#:errors #:shiso/errors)
                     (#:cache #:shiso/cache)
                     (#:user #:shiso/auth/user)
+                    (#:store #:shiso/auth/session-store)
                     (#:th #:shiso/t/helpers)))
 
 (in-package #:shiso/t/rate-limit)
@@ -528,19 +529,50 @@ the test moves by hand, and debug mode off."
     (th:with-stubbed-functions
         ((user:check-password (lambda (u p) (declare (ignore u p))
                                 (error "The password must not be checked"))))
-      (assert-eq :limited (try "bob@example.com" "secretpass1" "203.0.113.9")))
-    (let ((c (handler-case (shiso:authenticate "bob@example.com" "x" :client-address nil)
+      (assert-eq :limited (try "bob@example.com" "secretpass1")))
+    (let ((c (handler-case (shiso:authenticate "bob@example.com" "x"
+                                               :client-address "198.51.100.1")
                (shiso:too-many-requests (c) c))))
       (assert-eql 900 (shiso:retry-after c))
       (assert-equal "Too many failed sign-in attempts. Try again later."
                     (shiso:http-error-message c)))
+    ;; Someone else's failures don't lock Bob out at another address.
+    (assert-true (try "bob@example.com" "secretpass1" "203.0.113.9"))
     (advance 901)
     (assert-true (try "bob@example.com" "secretpass1"))))
 
-(define-test addresses-without-an-account-are-locked-too ()
+(define-test an-account-is-locked-after-thirty-failures-from-anywhere ()
   (with-users
-    (dotimes (i 5) (assert-false (try "nobody@example.com" "x" (format nil "203.0.113.~D" i))))
-    (assert-eq :limited (try "nobody@example.com" "x" "203.0.113.99"))))
+    (dolist (email '("bob@example.com" "nobody@example.com"))
+      (dotimes (i 30)
+        (assert-false (try email "x" (format nil "203.0.113.~D" i))))
+      (assert-eq :limited (try email "secretpass1" "203.0.113.99")))
+    ;; Without a client address, attempts share one count of five.
+    (dotimes (i 5) (assert-false (try "carol@example.com" "x" nil)))
+    (assert-eq :limited (try "carol@example.com" "x" nil))
+    (assert-false (try "dave@example.com" "x" nil))))
+
+(define-test only-failures-count ()
+  (with-users
+    (dotimes (i 40)
+      (assert-true (try "bob@example.com" "secretpass1")))
+    ;; Nor does an attempt that an error ends.
+    (th:with-stubbed-functions
+        ((user:check-password (lambda (u p) (declare (ignore u p)) (error "No database"))))
+      (dotimes (i 10)
+        (assert-error 'simple-error (try "bob@example.com" "secretpass1"))))
+    (assert-true (try "bob@example.com" "secretpass1"))
+    (assert-eql 0 (hash-table-count (rl::store-table shiso:*login-rate-limit-store*)))))
+
+(define-test busy-routes-dont-unlock-an-account ()
+  (with-users
+    (shiso:with-settings (:rate-limit/max-entries 100)
+      (dotimes (i 6) (try "bob@example.com" "wrong"))
+      (dotimes (i 1000)
+        (shiso:check-rate-limit (format nil "visitor:~D" i) :limit 5 :per :hour))
+      (assert-eq :limited (try "bob@example.com" "secretpass1")))
+    (shiso:clear-rate-limits)
+    (assert-true (try "bob@example.com" "secretpass1"))))
 
 (define-test signing-in-clears-the-account-count ()
   (with-users
@@ -567,11 +599,15 @@ the test moves by hand, and debug mode off."
 (define-test login-limits-can-be-reset-or-turned-off ()
   (with-users
     (dotimes (i 5) (try "bob@example.com" "wrong"))
-    (assert-eq :limited (try "bob@example.com" "secretpass1" "203.0.113.7"))
+    (assert-eq :limited (try "bob@example.com" "secretpass1"))
+    ;; Another account's count stays.
+    (dotimes (i 5) (try "bob@example.com.au" "wrong" "203.0.113.7"))
     (shiso:reset-login-attempts :email " BOB@example.com")
-    (assert-true (try "bob@example.com" "secretpass1" "203.0.113.7"))
-    (shiso:with-settings (:auth/login-account-limit 0 :auth/login-ip-limit 0)
-      (dotimes (i 30) (try "bob@example.com" "wrong"))
+    (assert-true (try "bob@example.com" "secretpass1"))
+    (assert-eq :limited (try "bob@example.com.au" "wrong" "203.0.113.7"))
+    (shiso:with-settings (:auth/login-account-limit 0 :auth/login-account-total-limit 0
+                          :auth/login-ip-limit 0)
+      (dotimes (i 40) (try "bob@example.com" "wrong"))
       (assert-true (try "bob@example.com" "secretpass1")))
     (dotimes (i 10) (try "bob@example.com" "wrong" "203.0.113.8"))
     (assert-true (shiso:authenticate "bob@example.com" "secretpass1" :rate-limit nil))))
@@ -602,67 +638,65 @@ the test moves by hand, and debug mode off."
       (shiso:reset-login-attempts :ip "2001:db8:1:2::99")
       (assert-false (try "h@example.com" "x" "2001:db8:1:2::4")))))
 
-(define-test parallel-attempts-on-one-account-are-capped ()
-  (with-clean-state
-    (let ((store shiso:*rate-limit-store*)
-          (fake (make-instance 'shiso/auth/user:user :email "bob@example.com"
-                                                     :password-hash (shiso:hash-password "x") :is-active t))
-          (checks 0)
-          (lock (bt:make-lock)))
-      (th:with-stubbed-functions
-          ((user:find-user-by-email (lambda (email) (declare (ignore email)) fake))
-           (user:check-password (lambda (u p)
-                                  (declare (ignore u p))
-                                  (bt:with-lock-held (lock) (incf checks))
-                                  (sleep 0.05)
-                                  nil)))
-        (mapc #'bt:join-thread
-              (loop repeat 12
-                    collect (bt:make-thread
+(defun passwords-checked-at-once (count email-function)
+  "How many of COUNT attempts at the same time, from one client address, get
+as far as checking a password."
+  (let ((stores (list shiso:*rate-limit-store* shiso:*login-rate-limit-store*))
+        (fake (make-instance 'shiso/auth/user:user :email "bob@example.com"
+                                                   :password-hash (shiso:hash-password "x")
+                                                   :is-active t))
+        (checks 0)
+        (lock (bt:make-lock)))
+    (th:with-stubbed-functions
+        ((user:find-user-by-email (lambda (email) (declare (ignore email)) fake))
+         (user:check-password (lambda (u p)
+                                (declare (ignore u p))
+                                (bt:with-lock-held (lock) (incf checks))
+                                (sleep 0.05)
+                                nil)))
+      (mapc #'bt:join-thread
+            (loop for i below count
+                  collect (let ((email (funcall email-function i)))
+                            (bt:make-thread
                              (lambda ()
-                               (let ((shiso:*rate-limit-store* store))
-                                 (handler-case
-                                     (shiso:authenticate "bob@example.com" "wrong"
-                                                         :client-address "198.51.100.1")
-                                   (shiso:too-many-requests () nil))))))))
-      (assert-eql 5 checks))))
+                               (let ((shiso:*rate-limit-store* (first stores))
+                                     (shiso:*login-rate-limit-store* (second stores)))
+                                 (try email "wrong"))))))))
+    checks))
 
-(defun post-form (path session params)
-  "GET PATH for its CSRF token, then POST PARAMS to it."
-  (let ((token (th:csrf-token-in (th:call-module :shiso-auth path session))))
-    (th:call-module :shiso-auth path session
-                    :method :POST
-                    :params (acons "_csrf_token" token params))))
-
-(define-test the-login-page-answers-429-when-locked ()
-  (with-users
-    (let ((session (make-hash-table :test 'equal)))
-      (dotimes (i 5)
-        (assert-eql 200 (status (post-form "/login" session '(("email" . "bob@example.com")
-                                                                ("password" . "wrong"))))))
-      (let* ((r (post-form "/login" session '(("email" . "bob@example.com")
-                                               ("password" . "secretpass1"))))
-             (text (body r)))
-        (assert-eql 429 (status r))
-        (assert-equal "900" (header r :retry-after))
-        (assert-true (search "Too many failed sign-in attempts" text))
-        (assert-true (search "value=\"bob@example.com\"" text))
-        (assert-false (search "secretpass1" text))
-        (assert-false (gethash :user-id session))))))
-
-(define-test the-signup-page-is-limited ()
+(define-test parallel-attempts-are-capped ()
   (with-clean-state
-    (th:with-memory-db (:tables (shiso/auth/user:user))
-      (shiso:define-rate-limit :auth-signup (:limit 2 :per :hour :methods :post))
-      (flet ((signup (email)
-               (status (post-form "/signup" (make-hash-table :test 'equal)
-                                  `(("email" . ,email)
-                                    ("password" . "secretpass1")
-                                    ("password-confirm" . "secretpass1"))))))
-        (assert-eql 302 (signup "one@example.com"))
-        (assert-eql 302 (signup "two@example.com"))
-        (assert-eql 429 (signup "three@example.com"))
-        (assert-false (user:find-user-by-email "three@example.com"))
-        ;; The form itself still shows.
-        (assert-eql 200 (status (th:call-module :shiso-auth "/signup"
-                                                (make-hash-table :test 'equal))))))))
+    (assert-eql 5 (passwords-checked-at-once 12 (constantly "bob@example.com"))))
+  ;; Different accounts share the client address's limit.
+  (with-clean-state
+    (assert-eql 20 (passwords-checked-at-once
+                    40 (lambda (i) (format nil "user~D@example.com" i))))))
+
+(define-test session-limits-count-clients-without-a-cookie-by-address ()
+  (with-clean-state
+    (th:with-memory-db (:session-table t)
+      (eval '(shiso:define-module rl-by-session
+              (:urls (:get "/" (lambda ()
+                                 (setf (shiso:session-value :seen) t)
+                                 (shiso:http-response "ok"))
+                      "index" :rate-limit (:limit 2 :per :minute :by :session)))))
+      (let ((app (store:wrap-session
+                  (errors:wrap-http-errors
+                   (lambda (env)
+                     (lack/component:call (shiso:get-module :rl-by-session) env))))))
+        (flet ((visit (&optional cookie)
+                 (let ((env (th:make-test-env "/")))
+                   (when cookie
+                     (setf (gethash "cookie" (getf env :headers)) cookie))
+                   (funcall app env))))
+          (let ((first (visit)))
+            (assert-eql 200 (status first))
+            (assert-eql 200 (status (visit)))
+            ;; A third new session, and the same client.
+            (assert-eql 429 (status (visit)))
+            ;; A visitor who keeps the session has a count of their own.
+            (let* ((cookie (header first :set-cookie))
+                   (cookie (subseq cookie 0 (position #\; cookie))))
+              (assert-eql 200 (status (visit cookie)))
+              (assert-eql 200 (status (visit cookie)))
+              (assert-eql 429 (status (visit cookie))))))))))

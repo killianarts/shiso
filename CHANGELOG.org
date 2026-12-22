@@ -41,11 +41,13 @@ guessing.
   - New settings: =:rate-limit/enabled=, =:rate-limit/max-entries=,
     =:server/trusted-proxies= and =:server/client-ip-header=.
   - See the reference "Rate limiting" and the how-to "Rate-limit routes".
-- Limits on failed sign-in attempts: 5 per email address and 20 per
-  client address, each in 15 minutes. Change them with the
-  =:auth/login-account-limit=, =:auth/login-account-window=,
+- Limits on failed sign-in attempts, each in 15 minutes: 5 from one client
+  address on one account, 30 on one account from anywhere, and 20 from one
+  client address. Change them with the =:auth/login-account-limit=,
+  =:auth/login-account-total-limit=, =:auth/login-account-window=,
   =:auth/login-ip-limit= and =:auth/login-ip-window= settings.
-  =reset-login-attempts= unlocks an account or an address.
+  =reset-login-attempts= unlocks an account or an address. The counts are
+  in =*login-rate-limit-store*=, apart from those of routes.
 - The condition =too-many-requests= for status 429, with the reader
   =retry-after=. =abort-with= takes =:retry-after=, and every error page
   sends it as =Retry-After=.

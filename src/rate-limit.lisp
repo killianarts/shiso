@@ -16,8 +16,11 @@
    #:rate-limit-store
    #:memory-rate-limit-store
    #:*rate-limit-store*
+   #:*login-rate-limit-store*
    #:store-hit
    #:store-hit-all
+   #:store-release
+   #:store-reset-prefix
    #:store-peek
    #:store-record
    #:store-reset
@@ -353,7 +356,8 @@ It never goes backwards. Tests bind it to a clock they move by hand.")
 
 (defclass rate-limit-store () ()
   (:documentation "Where hits are recorded. Define a subclass, and methods on
-STORE-HIT, STORE-PEEK, STORE-RECORD, STORE-RESET and STORE-CLEAR, to keep
+STORE-HIT, STORE-PEEK, STORE-RECORD, STORE-RELEASE, STORE-RESET,
+STORE-RESET-PREFIX and STORE-CLEAR, to keep
 them elsewhere, such as in a database that several servers share."))
 
 (defgeneric store-hit (store key limit window)
@@ -369,6 +373,14 @@ remaining seconds), where seconds is the retry-after when not allowed."))
 (defgeneric store-record (store key limit window)
   (:documentation "Record an event on KEY, such as a failed sign-in, even
 over LIMIT. Returns what STORE-PEEK would return after it."))
+
+(defgeneric store-release (store key)
+  (:documentation "Take back the newest hit on KEY, for an action that was
+counted before it was known whether it should be, such as a sign-in that
+succeeds. Does nothing when KEY has no hits."))
+
+(defgeneric store-reset-prefix (store prefix)
+  (:documentation "Forget the hits of every key that starts with PREFIX."))
 
 (defgeneric store-reset (store key)
   (:documentation "Forget KEY's hits."))
@@ -514,6 +526,23 @@ sweeps every +SWEEP-INTERVAL+ of them, or when a new key would pass the cap."
   (with-store-lock (store)
     (call-next-method)))
 
+(defmethod store-release ((store memory-rate-limit-store) key)
+  (with-store-lock (store)
+    (let ((entry (gethash key (store-table store))))
+      (when entry
+        (pop (entry-times entry))
+        (unless (entry-times entry)
+          (remhash key (store-table store)))))))
+
+(defmethod store-reset-prefix ((store memory-rate-limit-store) prefix)
+  (with-store-lock (store)
+    (let ((table (store-table store)))
+      (maphash (lambda (key entry)
+                 (declare (ignore entry))
+                 (when (eql (mismatch prefix key) (length prefix))
+                   (remhash key table)))
+               table))))
+
 (defmethod store-reset ((store memory-rate-limit-store) key)
   (with-store-lock (store)
     (remhash key (store-table store))))
@@ -526,6 +555,11 @@ sweeps every +SWEEP-INTERVAL+ of them, or when a new key would pass the cap."
 (defvar *rate-limit-store* (make-instance 'memory-rate-limit-store)
   "The store that rate limits record hits in. Set it to an instance of your
 own RATE-LIMIT-STORE subclass to keep them elsewhere.")
+
+(defvar *login-rate-limit-store* (make-instance 'memory-rate-limit-store)
+  "The store that failed sign-in attempts are counted in. It is apart from
+*RATE-LIMIT-STORE*, which forgets its oldest keys when it is full: a flood of
+requests to other routes can't make it forget that an account is locked.")
 
 ;;; Rules and named policies
 
@@ -713,8 +747,13 @@ up, since its policy may be defined later. Returns SPEC."
           (t (member method methods)))))
 
 (defun session-id (env)
+  "The ID of the session that ENV's browser came with, or NIL. A session made
+for this request doesn't count: a client that sends no cookie gets a new one
+each time, and would never reach a limit."
   (let ((options (getf env :lack.session.options)))
-    (and (listp options) (getf options :id))))
+    (and (listp options)
+         (not (getf options :new-session))
+         (getf options :id))))
 
 (defun user-id (env)
   (let ((session (getf env :lack.session)))
@@ -797,7 +836,12 @@ with Retry-After and MESSAGE. Returns the hits remaining.
   (store-reset store key)
   (values))
 
-(defun clear-rate-limits (&optional (store *rate-limit-store*))
-  "Forget every hit in STORE."
-  (store-clear store)
+(defun clear-rate-limits (&optional store)
+  "Forget every hit in STORE. By default, forget those of the routes and of
+failed sign-in attempts."
+  (if store
+      (store-clear store)
+      (progn
+        (store-clear *rate-limit-store*)
+        (store-clear *login-rate-limit-store*)))
   (values))

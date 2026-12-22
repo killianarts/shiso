@@ -87,10 +87,13 @@
                 #:rate-limit-store
                 #:memory-rate-limit-store
                 #:*rate-limit-store*
+                #:*login-rate-limit-store*
                 #:store-hit
                 #:store-hit-all
                 #:store-peek
                 #:store-record
+                #:store-release
+                #:store-reset-prefix
                 #:store-reset
                 #:store-clear)
 
@@ -623,10 +626,13 @@
    #:rate-limit-store
    #:memory-rate-limit-store
    #:*rate-limit-store*
+   #:*login-rate-limit-store*
    #:store-hit
    #:store-hit-all
    #:store-peek
    #:store-record
+   #:store-release
+   #:store-reset-prefix
    #:store-reset
    #:store-clear
    #:purge-cdn

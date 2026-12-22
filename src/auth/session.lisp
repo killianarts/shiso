@@ -189,14 +189,25 @@ a request without a session."
   (delete-session))
 
 (settei:define-setting :auth/login-account-limit settei:integer-setting
-  "How many failed sign-in attempts one email address may have in
-:auth/login-account-window seconds. Past it, signing in with that address is
-refused until the oldest attempt expires. 0 turns the limit off."
+  "How many failed sign-in attempts one client address may have on one email
+address in :auth/login-account-window seconds. Past it, that client can't sign
+in with that address until the oldest attempt expires. 0 turns the limit off."
   :minimum 0
   :default 5)
 
+(settei:define-setting :auth/login-account-total-limit settei:integer-setting
+  "How many failed sign-in attempts one email address may have in
+:auth/login-account-window seconds, from all client addresses together. Past
+it, nobody can sign in with that address until the oldest attempt expires. It
+stops an attacker who has many addresses. Keep it well above
+:auth/login-account-limit, since a stranger can use it to lock someone out.
+0 turns the limit off."
+  :minimum 0
+  :default 30)
+
 (settei:define-setting :auth/login-account-window settei:integer-setting
-  "The seconds over which :auth/login-account-limit counts failed attempts."
+  "The seconds over which :auth/login-account-limit and
+:auth/login-account-total-limit count failed attempts."
   :minimum 1
   :default 900)
 
@@ -215,22 +226,41 @@ limit off."
 (defun account-key (email)
   (format nil "login:account:~A" (user:normalize-email email)))
 
+(defun pair-key (email ip)
+  "The key for attempts on EMAIL from the client address IP, or from an
+unknown one when IP is NIL."
+  (format nil "~A~A" (pair-prefix email)
+          (if ip (rate-limit:address-bucket ip) "unknown")))
+
+(defun pair-prefix (email)
+  "What the keys for EMAIL and any client address start with."
+  (format nil "login:pair:~A|" (user:normalize-email email)))
+
 (defun ip-key (ip)
   "The key for the client address IP. It is normalized and bucketed as route
 limits count it, so an IPv6 client counts as its /64 network."
   (format nil "login:ip:~A" (rate-limit:address-bucket ip)))
 
-(defun account-limit (email)
-  "(KEY LIMIT WINDOW) for EMAIL's failed attempts, or NIL when off."
-  (let ((limit (internal:setting-value :auth/login-account-limit 5)))
-    (when (and (plusp limit) (stringp email))
-      (list (account-key email) limit (internal:setting-value :auth/login-account-window 900)))))
-
-(defun ip-limit (ip)
-  "(KEY LIMIT WINDOW) for the client address IP's failed attempts, or NIL."
-  (let ((limit (internal:setting-value :auth/login-ip-limit 20)))
-    (when (and (plusp limit) ip)
-      (list (ip-key ip) limit (internal:setting-value :auth/login-ip-window 900)))))
+(defun login-limits (email ip)
+  "The limits on an attempt to sign in as EMAIL from the client address IP,
+each (KEY LIMIT WINDOW). The first is the pair's, or NIL when it is off."
+  (let ((window (internal:setting-value :auth/login-account-window 900)))
+    (flet ((entry (limit key window)
+             (when (plusp limit) (list key limit window))))
+      (let ((pair (and (stringp email)
+                       (entry (internal:setting-value :auth/login-account-limit 5)
+                              (pair-key email ip) window))))
+        (cons pair
+              (remove nil
+                      (list (and (stringp email)
+                                 (entry (internal:setting-value
+                                         :auth/login-account-total-limit 30)
+                                        (account-key email) window))
+                            (and ip
+                                 (entry (internal:setting-value :auth/login-ip-limit 20)
+                                        (ip-key ip)
+                                        (internal:setting-value :auth/login-ip-window
+                                                                900))))))))))
 
 (defun refuse-attempt (seconds)
   (error 'errors:too-many-requests
@@ -238,32 +268,35 @@ limits count it, so an IPv6 client counts as its /64 network."
          :message (i18n:translate "auth-too-many-attempts"
                                   :default "Too many failed sign-in attempts. Try again later.")))
 
-(defun claim-attempt (account ip)
-  "Refuse the attempt when ACCOUNT or IP, each (KEY LIMIT WINDOW) or NIL, has
-no attempts left. Otherwise take one of ACCOUNT's attempts now, before the
-password is checked. So parallel attempts on one account can't pass the check
-together and all try a password."
-  (let ((store rate-limit:*rate-limit-store*))
-    (multiple-value-bind (ip-allowed remaining ip-seconds)
-        (if ip (apply #'rate-limit:store-peek store ip) (values t nil 0))
+(defun call-with-attempt-counted (limits function)
+  "Call FUNCTION, which checks a password, and return its value. Count the
+attempt against every one of LIMITS first, or refuse it when one has none left.
+So attempts at the same time can't all pass the check and then try a password.
+
+When FUNCTION returns true, or doesn't return, take the attempt back. A true
+value also clears the first limit's count."
+  (let* ((store rate-limit:*login-rate-limit-store*)
+         (pair (first limits))
+         (limits (remove nil limits))
+         (done nil))
+    (multiple-value-bind (allowed remaining seconds)
+        (rate-limit:store-hit-all store limits)
       (declare (ignore remaining))
-      (cond
-        ((not ip-allowed)
-         ;; The wait is the longest of the limits that refuse.
-         (refuse-attempt
-          (max ip-seconds
-               (if account
-                   (multiple-value-bind (allowed remaining seconds)
-                       (apply #'rate-limit:store-peek store account)
-                     (declare (ignore remaining))
-                     (if allowed 0 seconds))
-                   0))))
-        (account
-         (multiple-value-bind (allowed remaining seconds)
-             (apply #'rate-limit:store-hit store account)
-           (declare (ignore remaining))
-           (unless allowed
-             (refuse-attempt seconds))))))))
+      (unless allowed
+        (refuse-attempt seconds)))
+    (unwind-protect
+         (let ((value (funcall function)))
+           (when value
+             (when pair
+               (rate-limit:store-reset store (first pair)))
+             (dolist (limit (remove pair limits))
+               (rate-limit:store-release store (first limit))))
+           (setf done t)
+           value)
+      ;; An error, such as a lost database connection, isn't a failed attempt.
+      (unless done
+        (dolist (limit limits)
+          (rate-limit:store-release store (first limit)))))))
 
 (defun password-matches-p (user plaintext-password)
   "True when USER, who may be NIL, is active and has PLAINTEXT-PASSWORD. A
@@ -279,48 +312,44 @@ whether there's an account, or whether it is active."
   "Return the user matching EMAIL + PLAINTEXT-PASSWORD, or NIL.
 Does not log the user in — the caller decides whether to call `login-user'.
 
-Failed attempts are counted per email address and per client address (see
-:auth/login-account-limit and :auth/login-ip-limit). Past either limit, this
-signals SHISO:TOO-MANY-REQUESTS with Retry-After, without checking the
-password. A success clears the email address's count, but not the client
-address's. A hash from an older version of Shiso, or made with other
-:auth/password- settings, is replaced on success.
+Failed attempts are counted for the client address and the email address
+together, for the email address, and for the client address (see
+:auth/login-account-limit, :auth/login-account-total-limit and
+:auth/login-ip-limit). Past any of them, this signals SHISO:TOO-MANY-REQUESTS
+with Retry-After, without checking the password. A success isn't counted, and
+clears the count of the two together. A hash from an older version of Shiso, or
+made with other :auth/password- settings, is replaced on success.
 
 This hashes a password, which takes about a quarter of a second. Give a route
 that calls it :atomic nil, so that no transaction is open meanwhile.
-CLIENT-ADDRESS defaults to the current request's. With
-RATE-LIMIT NIL, nothing is counted or checked."
-  (let* ((limiting (and rate-limit (rate-limit:rate-limit-enabled-p)))
-         (account (and limiting (account-limit email)))
-         (ip (and limiting
-                  (ip-limit (if client-address-p
-                                client-address
-                                (rate-limit:client-address))))))
-    ;; The account's attempt is counted here, and kept if it fails.
-    (claim-attempt account ip)
-    (let ((u (user:find-user-by-email email)))
-      (cond
-        ((password-matches-p u plaintext-password)
-         ;; An older hash becomes one of today's, while the password is known.
-         (when (pw:password-needs-rehash-p (user:user-password-hash u))
-           (user:set-password u plaintext-password))
-         (when account
-           (rate-limit:store-reset rate-limit:*rate-limit-store* (first account)))
-         u)
-        (t
-         ;; Counted alike whether the address has an account or not, so the
-         ;; limit doesn't tell anyone which addresses do.
-         (when ip
-           (apply #'rate-limit:store-record rate-limit:*rate-limit-store* ip))
-         nil)))))
+CLIENT-ADDRESS defaults to the current request's. With RATE-LIMIT NIL, nothing
+is counted or checked."
+  (flet ((check ()
+           (let ((user (user:find-user-by-email email)))
+             (when (password-matches-p user plaintext-password)
+               ;; An older hash becomes one of today's, while the password is
+               ;; known.
+               (when (pw:password-needs-rehash-p (user:user-password-hash user))
+                 (user:set-password user plaintext-password))
+               user))))
+    ;; A failure counts alike whether the address has an account or not, so the
+    ;; limits don't tell anyone which addresses do.
+    (if (and rate-limit (rate-limit:rate-limit-enabled-p))
+        (call-with-attempt-counted
+         (login-limits email (if client-address-p
+                                 client-address
+                                 (rate-limit:client-address)))
+         #'check)
+        (check))))
 
 (defun reset-login-attempts (&key email ip)
   "Forget the failed sign-in attempts counted for EMAIL, for the client
 address IP, or both, so that they may try again at once. An IPv6 address
 clears the count of its /64 network."
-  (let ((store rate-limit:*rate-limit-store*))
+  (let ((store rate-limit:*login-rate-limit-store*))
     (when email
-      (rate-limit:store-reset store (account-key email)))
+      (rate-limit:store-reset store (account-key email))
+      (rate-limit:store-reset-prefix store (pair-prefix email)))
     (when ip
       (rate-limit:store-reset store (ip-key ip))))
   (values))

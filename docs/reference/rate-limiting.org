@@ -69,8 +69,16 @@ forgets a name.
 |------------+-----------------------------------------------------------------|
 | =:ip=      | Client address, from =client-address=. IPv6 counts by /64       |
 | =:user=    | Signed-in user. A visitor who isn't signed in counts per address |
-| =:session= | Session. A request without a session counts per address         |
+| =:session= | Session. A request without a session, or with a new one, counts per address |
 | FUNCTION   | The value the function returns for the request's env            |
+
+A visitor can delete a cookie to get a new session. So pair =:by :session=
+with a higher limit per address:
+
+#+begin_src lisp
+(:rate-limit ((:limit 10 :per :hour :by :session)
+              (:limit 100 :per :hour :by :ip)))
+#+end_src
 
 An IPv6 client usually has a whole /64 network to itself. So =:ip=
 counts each IPv6 /64 network as one client. The loopback address =::1=
@@ -273,13 +281,19 @@ a method on each of these generic functions:
 | =(store-hit STORE KEY LIMIT WINDOW)= | Records a hit if one is allowed. Returns =allowed-p, remaining, seconds= |
 | =(store-peek STORE KEY LIMIT WINDOW)= | The same values, recording nothing                       |
 | =(store-record STORE KEY LIMIT WINDOW)= | Records an event even over the limit, then peeks      |
+| =(store-release STORE KEY)=         | Takes back the newest hit on one key                       |
 | =(store-reset STORE KEY)=           | Forgets one key                                            |
+| =(store-reset-prefix STORE PREFIX)= | Forgets every key that starts with =PREFIX=                |
 | =(store-clear STORE)=               | Forgets every key                                          |
 
 =store-hit-all= checks several limits as one step, and records a hit
 on each only when all allow it. Its default method calls =store-peek=
 and =store-hit=. Define your own method when your store can do this
 atomically.
+
+Failed sign-in attempts are in a store of their own,
+=*login-rate-limit-store*=. Set it too, so that a locked account is locked
+on every server.
 
 * In tests
 
