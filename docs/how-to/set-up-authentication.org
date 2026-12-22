@@ -65,7 +65,8 @@ tell guards where to redirect:
     ("/auth"  shiso-auth)
     ("/admin" shiso-admin)))
 
-(setf shiso/auth:*login-url* "/auth/login")
+(setf shiso/auth:*login-url*  "/auth/login"
+      shiso/auth:*logout-url* "/auth/logout")
 #+end_src
 
 * Step 3 — Connect Mito and create the auth tables

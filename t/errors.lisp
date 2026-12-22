@@ -552,6 +552,30 @@ and then invokes RESTART, as a developer in SLY would."
       (assert-true (search "lack.session=" (header r :set-cookie)))
       (assert-eql 1 (session-count)))))
 
+(defun session-cookie-after-a-visit ()
+  "The Set-Cookie header of a response that starts a session, from an app
+built under the settings now in force."
+  (header (funcall (session-app (lambda (env)
+                                  (lack/middleware/csrf:csrf-token (getf env :lack.session))
+                                  '(200 (:content-type "text/html") ("form"))))
+                   (make-env :get "/"))
+          :set-cookie))
+
+(define-test the-session-cookie-is-http-only ()
+  ;; A script on the page can't read it, so one that gets in can't send it away.
+  (with-memory-db
+    (let ((cookie (session-cookie-after-a-visit)))
+      (assert-true (search "lack.session=" cookie))
+      (assert-true (search "httponly" cookie :test #'char-equal))
+      (assert-true (search "samesite=lax" cookie :test #'char-equal)))))
+
+(define-test the-session-cookie-is-secure-when-the-setting-says-so ()
+  (with-memory-db
+    (shiso:with-settings (:session/cookie-secure t)
+      (assert-true (search "secure" (session-cookie-after-a-visit) :test #'char-equal)))
+    (shiso:with-settings (:session/cookie-secure nil)
+      (assert-false (search "secure" (session-cookie-after-a-visit) :test #'char-equal)))))
+
 ;;; Shiso's CSRF middleware -------------------------------------------------------------------------
 
 (defun csrf-guarded (&optional (handler (lambda (env) (declare (ignore env))

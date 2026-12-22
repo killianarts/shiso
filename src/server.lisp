@@ -188,7 +188,9 @@ check: without a session, a forged request carries no login."
                    (i18n:wrap-locale
                     (wrap-csrf (wrap-atomic-requests app)))
                    :store (session:make-store)
-                   :state (make-session-cookie-state)
+                   :state (make-session-cookie-state
+                           :httponly t
+                           :secure (and (settei:setting :session/cookie-secure) t))
                    :keep-empty nil))
         (without-session (i18n:wrap-locale (wrap-atomic-requests app))))
     (lambda (env)

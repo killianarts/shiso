@@ -93,6 +93,17 @@ the live-reload stream on a thread of its own. Otherwise Woo."
   :options '(:woo :hunchentoot)
   :default (settei:per-environment :development :hunchentoot :otherwise :woo))
 
+;;; The session cookie
+
+(settei:define-setting :session/cookie-secure settei:boolean-setting
+  "Whether the session cookie carries the Secure flag, so that a browser
+sends it only over https. On when :shiso/site-origin starts with https://,
+and off otherwise, so that signing in still works over http in development.
+SHISO_SESSION_COOKIE_SECURE sets it."
+  :default (lambda (configuration)
+             (let ((origin (settei:setting :shiso/site-origin configuration)))
+               (and origin (eql 0 (search "https://" origin))))))
+
 ;;; The database
 
 (settei:define-setting :database/driver settei:choice-setting

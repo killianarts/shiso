@@ -152,6 +152,14 @@ needs the absolute URL, make sure your reverse proxy forwards
 =X-Forwarded-Proto=. =shiso:absolute-url= reads the request's URI
 scheme to assemble the URL.
 
+** The session cookie
+
+Shiso marks the session cookie =Secure= when =SHISO_SITE_ORIGIN= starts
+with =https://=, so a browser never sends it over plain http. The cookie
+is always =HttpOnly=. If browsers must also reach the site over http,
+for example a health check that signs in, set
+=SHISO_SESSION_COOKIE_SECURE=false=.
+
 ** The client's address
 
 Behind the reverse proxy, every request connects from the proxy's

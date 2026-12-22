@@ -97,6 +97,18 @@ variables, in development unless SHISO_ENV says otherwise."
     (let ((shiso/requests:*request* (request-for "staging.example.com" :forwarded-proto "https")))
       (assert-equal "https://staging.example.com/a" (shiso:absolute-url "/a")))))
 
+(define-test the-session-cookie-is-secure-for-an-https-site ()
+  (with-environment ("SHISO_SITE_ORIGIN" "https://example.com")
+    (assert-true (value :session/cookie-secure)))
+  (with-environment ("SHISO_SITE_ORIGIN" "http://example.com")
+    (assert-false (value :session/cookie-secure)))
+  ;; In development the origin is http://localhost, so sign-in works over http.
+  (with-environment ()
+    (assert-false (value :session/cookie-secure)))
+  (with-environment ("SHISO_SITE_ORIGIN" "https://example.com"
+                     "SHISO_SESSION_COOKIE_SECURE" "false")
+    (assert-false (value :session/cookie-secure))))
+
 (define-test the-database ()
   (with-environment ("SHISO_ENV" "test")
     (assert-equal ":memory:" (value :database/name))

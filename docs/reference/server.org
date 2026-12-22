@@ -133,6 +133,13 @@ Lack's =lack/middleware/session/store/dbi= store. Sessions are
 written to the =shiso_session= table; the cookie name is
 =lack.session= by default.
 
+The cookie is =HttpOnly=, so a script on the page can't read it, and
+=SameSite=Lax=. It is =Secure=, so that a browser sends it only over
+https, when =:session/cookie-secure= is true. That setting follows
+=:shiso/site-origin=: true for an origin that starts with =https://=, and
+false otherwise, including in development. Set =SHISO_SESSION_COOKIE_SECURE=
+to =true= or =false= to decide for yourself.
+
 ** CSRF middleware (installed by =wrap-app=)
 
 =shiso/server:wrap-csrf= rejects a POST, PUT, PATCH or DELETE request

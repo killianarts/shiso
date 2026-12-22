@@ -150,7 +150,12 @@ notice. NAME is a string from the address; it is only compared."
        (details :class "admin-nav-menu"
          (summary (i18n:translate "admin-menu" :default "Models"))
          (ul :class "admin-nav-list" (nav-items model-names active)))
-       (ul :class "admin-nav-list admin-nav-wide" (nav-items model-names active))))))
+       (ul :class "admin-nav-list admin-nav-wide" (nav-items model-names active))
+       ;; Signing out changes the session, so it's a POST with the CSRF token.
+       (form :class "admin-logout" :method "POST" :action shiso/auth/guards:*logout-url*
+         (ac-csrf-input)
+         (button :type "submit"
+           (i18n:translate "admin-sign-out" :default "Sign out")))))))
 
 (defparameter *admin-css* "
 *, *::before, *::after { box-sizing: border-box; }
@@ -166,6 +171,9 @@ a { color: #2563eb; }
 .admin-nav-list a.active { color: #fff; background: #33335c; font-weight: 600; }
 .admin-nav-menu { display: none; }
 .admin-nav-menu summary { cursor: pointer; padding: 0.25rem 0; color: #ccc; }
+.admin-logout { margin: 1.5rem 0 0; border-top: 1px solid #33335c; padding-top: 1rem; }
+.admin-logout button { font: inherit; color: #ccc; background: none; border: 0; border-radius: 4px; padding: 0.25rem 0.5rem; cursor: pointer; }
+.admin-logout button:hover { color: #fff; }
 .admin-content { flex: 1; min-width: 0; padding: 2rem; }
 .admin-header { margin-bottom: 1.5rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .admin-header h1 { margin: 0; }
@@ -220,6 +228,7 @@ table.admin-table { width: 100%; border-collapse: collapse; }
   .admin-nav-header { margin-bottom: 0.5rem; }
   .admin-nav-menu { display: block; }
   .admin-nav-wide { display: none; }
+  .admin-logout { margin-top: 0.5rem; padding-top: 0.5rem; }
   .admin-content { padding: 1rem; }
   .admin-list-layout { flex-direction: column; }
   .admin-filters { width: 100%; order: 1; }

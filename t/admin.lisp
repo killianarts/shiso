@@ -930,11 +930,14 @@ nothing registered."
     (make-note "x")
     (let* ((id (mito:object-id (first-note)))
            (body (th:response-body (admin-get (format nil "/admin-note/~D" id))))
-           (edit-end (search "</form>" body))
+           ;; The sign-out form is in the nav, before the content.
+           (content (search "class=\"admin-content\"" body))
+           (edit-end (search "</form>" body :start2 content))
            (delete (search (format nil "action=\"/admin-note/~D/delete\"" id) body)))
       (assert-true (and edit-end delete))
       (assert-true (< edit-end delete) "A form cannot nest inside another")
-      (assert-eql 2 (length (cl-ppcre:all-matches-as-strings "<form " body))))
+      ;; Sign out, edit and delete.
+      (assert-eql 3 (length (cl-ppcre:all-matches-as-strings "<form " body))))
     ;; A new record has nothing to delete.
     (assert-false (search "/delete" (th:response-body (admin-get "/admin-note/build"))))))
 
@@ -1067,6 +1070,14 @@ nothing registered."
       (assert-true (search "name=\"viewport\"" body)))
     (assert-false (search "aria-current"
                           (th:response-body (admin-get "/"))))))
+
+(define-test admin-page-has-a-sign-out-form ()
+  (with-note-admin ((:list-display title))
+    (let ((body (th:response-body (admin-get "/admin-note"))))
+      (assert-true (search "<form class=\"admin-logout\" method=\"POST\" action=\"/logout\">" body))
+      (assert-true (search "Sign out</button>" body))
+      (let ((form (subseq body (search "class=\"admin-logout\"" body))))
+        (assert-true (search "_csrf_token" (subseq form 0 (search "</form>" form))))))))
 
 (define-test admin-has-a-notice-component-and-no-flash-stub ()
   (assert-true (find-symbol "AC-ADMIN-NOTICE" :shiso/admin/components))

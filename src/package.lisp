@@ -135,6 +135,7 @@
                 #:login-required
                 #:staff-required
                 #:*login-url*
+                #:*logout-url*
                 #:*post-login-redirect*)
 
   (:import-from #:shiso/i18n
@@ -763,6 +764,7 @@
    #:login-required
    #:staff-required
    #:*login-url*
+   #:*logout-url*
    #:*post-login-redirect*
 
    ;; Models

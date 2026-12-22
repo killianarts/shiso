@@ -302,6 +302,15 @@ controllers for ad-hoc gating beyond the spec language.
 Where guards redirect anonymous visitors. Set this once at startup
 if you mount =shiso-auth= under a non-root prefix.
 
+** =*logout-url*=  /parameter/
+
+#+begin_src lisp
+(setf shiso/auth:*logout-url* "/logout")  ; default
+#+end_src
+
+Where the admin's sign-out button sends its =POST= request. Set this once
+at startup if you mount =shiso-auth= under a non-root prefix.
+
 ** =*post-login-redirect*=  /parameter/
 
 #+begin_src lisp

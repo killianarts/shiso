@@ -35,6 +35,7 @@
                 #:login-required
                 #:staff-required
                 #:*login-url*
+                #:*logout-url*
                 #:*post-login-redirect*)
   (:import-from #:shiso/auth/changesets
                 #:login-changeset
@@ -79,6 +80,7 @@
    #:login-required
    #:staff-required
    #:*login-url*
+   #:*logout-url*
    #:*post-login-redirect*
    ;; Changesets behind the login and signup pages
    #:login-changeset

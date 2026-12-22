@@ -19,12 +19,16 @@
    #:staff-required
    ;; Tunables
    #:*login-url*
+   #:*logout-url*
    #:*post-login-redirect*))
 
 (in-package #:shiso/auth/guards)
 
 (defparameter *login-url* "/login"
   "URL the guard redirects anonymous visitors to.")
+
+(defparameter *logout-url* "/logout"
+  "URL that the admin's sign-out button posts to.")
 
 (defparameter *post-login-redirect* "/"
   "URL the guard redirects already-logged-in visitors away from when they

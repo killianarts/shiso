@@ -12,6 +12,7 @@ admin-edit-title = Edit { $model } #{ $id }
 admin-file-current = Current file:
 admin-file-clear = Remove this file
 admin-menu = Models
+admin-sign-out = Sign out
 admin-delete-confirm = Delete this record? This cannot be undone.
 admin-yes = Yes
 admin-no = No

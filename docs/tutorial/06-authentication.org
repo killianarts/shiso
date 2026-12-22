@@ -49,6 +49,7 @@ explicitly, so:
 
 #+begin_src lisp
 (setf shiso/auth:*login-url* "/auth/login")        ; if you mounted at /auth
+(setf shiso/auth:*logout-url* "/auth/logout")      ; for the admin's sign-out button
 (setf shiso/auth:*post-login-redirect* "/dashboard")
 #+end_src
 
@@ -252,6 +253,7 @@ plain page rendering needs no token. See
 | Variable                              | Default     | Use                                          |
 |---------------------------------------+-------------+----------------------------------------------|
 | =shiso/auth:*login-url*=              | ="/login"=  | Where guards redirect anonymous visitors     |
+| =shiso/auth:*logout-url*=             | ="/logout"= | Where the admin's sign-out button posts      |
 | =shiso/auth:*post-login-redirect*=    | ="/"=       | Where successful login/logout lands users    |
 
 Override them at startup:
