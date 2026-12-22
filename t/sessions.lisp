@@ -103,6 +103,14 @@ returned."
       (assert-false (rows))
       (assert-equal nil (nth-value 1 (visit id #'color))))))
 
+(define-test signing-out-without-a-session-expires-the-cookie-too ()
+  (with-sessions ()
+    (dolist (id '(nil "0123456789012345678901234567890123456789"))
+      (assert-true (search "lack.session=; Max-Age=0;"
+                           (set-cookie (visit id #'shiso:logout-user)))
+                   id))
+    (assert-false (rows))))
+
 ;;; Ending --------------------------------------------------------------------------
 
 (define-test an-idle-session-ends ()

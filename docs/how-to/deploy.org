@@ -162,6 +162,10 @@ Make sure that your proxy sends it, and trust the proxy as
 [[*The client's address][The client's address]] describes. Otherwise those links start with
 =http://=.
 
+When several proxies each add a value, as in =https, http=, Shiso takes the
+first. Make the outermost proxy replace the header, as the =nginx= example
+does. Otherwise a client can choose the first value.
+
 ** The session cookie
 
 Shiso marks the session cookie =Secure= when =SHISO_SITE_ORIGIN= starts

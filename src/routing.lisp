@@ -759,21 +759,24 @@ the other mount binds its prefix dynamically for that request."
          (canonicalize-path (subseq path length)))))
 
 (defun atomic-request-p (app env)
-  "False when ENV is for a route of the application APP that was defined with
+  "False when the route of the application APP that answers ENV was defined with
 :ATOMIC NIL. The transaction opens before the request is dispatched, so this
-looks for the route itself."
+looks for the route itself. As in dispatch, the first route that matches counts:
+first by the order of the mounts, then by the order in the module."
   (let ((method (getf env :request-method))
         (path (getf env :path-info)))
     (loop for (prefix . module-name) in (application-mounts app)
           for module = (gethash module-name modules:*module-registry*)
           for local-path = (and module path (path-under-prefix path prefix))
-          never (and local-path
-                     (loop for route in (myway:mapper-routes
-                                         (routes-mapper (modules:module-routes module)))
-                           for info = (gethash route *route-info*)
-                             thereis (and info
-                                          (not (route-info-atomic info))
-                                          (route-accepts-path-p route method local-path)))))))
+          for route = (and local-path
+                           (find-if (lambda (route)
+                                      (route-accepts-path-p route method local-path))
+                                    (myway:mapper-routes
+                                     (routes-mapper (modules:module-routes module)))))
+          when route
+            do (let ((info (gethash route *route-info*)))
+                 (return (or (null info) (route-info-atomic info))))
+          finally (return t))))
 
 (defvar *auto-options* t
   "When true, an OPTIONS request for a path some route serves, but not with

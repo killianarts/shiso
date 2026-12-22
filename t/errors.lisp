@@ -598,6 +598,26 @@ built under the settings now in force."
             (funcall app (make-env :post path)))
           (assert-equal '(nil nil t t t) (reverse seen)))))))
 
+(define-test only-the-route-that-answers-opts-out ()
+  (th:with-isolated-registries (:modules :routes)
+    (eval '(shiso:define-module atomic-first
+            (:urls (:POST "/same" 'list "same")
+                   (:POST "/slow" 'list "slow" :atomic nil)
+                   (:POST "/items/<int:id>" 'list "item")
+                   (:POST "/items/<str:name>/new" 'list "new" :atomic nil)
+                   (:POST "/items/7/new" 'list "seven"))))
+    (eval '(shiso:define-module atomic-second
+            (:urls (:POST "/same" 'list "same" :atomic nil)
+                   (:POST "/slow" 'list "slow")
+                   (:POST "/items/<int:id>" 'list "item" :atomic nil)
+                   (:POST "/items/<str:name>" 'list "named" :atomic nil))))
+    (let ((app (symbol-value (eval '(shiso:define-application atomic-order-app ()
+                                     (:modules ("" atomic-first) ("" atomic-second)))))))
+      (loop for (path atomic) in '(("/same" t) ("/slow" nil) ("/items/1" t) ("/items/x" nil)
+                                   ("/items/7/new" nil) ("/nowhere" t))
+            do (assert-eq atomic (shiso/routing:atomic-request-p app (make-env :post path))
+                          path)))))
+
 ;;; Shiso's CSRF middleware -------------------------------------------------------------------------
 
 (defun csrf-guarded (&optional (handler (lambda (env) (declare (ignore env))

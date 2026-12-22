@@ -205,7 +205,8 @@ A list of hosts, such as =("example.com" "staging.example.com")=.
   =SHISO_ALLOWED_HOSTS=example.com,staging.example.com=.
 
 For these other hosts, Shiso reads =X-Forwarded-Proto= only from a proxy
-in =:server/trusted-proxies=. See [[file:../how-to/deploy.org][how-to: deploy]].
+in =:server/trusted-proxies=. Of several values, it takes the first. See
+[[file:../how-to/deploy.org][how-to: deploy]].
 
 * =safe-next-url=  /function/
 

@@ -15,6 +15,9 @@ guessing.
 
 - *Rate limiting.* Protect signup, contact and login forms from bots and
   password guessing with =shiso:define-rate-limit=.
+- *Safer accounts.* A stolen session or password table is worth less to an
+  attacker, with sessions that expire and Argon2id password hashes. Choose
+  how long an unused session lasts with =:session/idle-timeout=.
 
 ** Added
 

@@ -69,6 +69,8 @@
                :quri
                ;; Request bodies: Woo's and Lack's, which Shiso limits
                :smart-buffer
+               ;; Request bodies in chunks, as Hunchentoot reads them
+               :chunga
                ;; The email queue's database. dbd-sqlite3 also needs it, and
                ;; cl-dbi loads that only when a program first connects.
                :sqlite

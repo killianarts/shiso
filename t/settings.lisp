@@ -113,6 +113,13 @@ variables, in development unless SHISO_ENV says otherwise."
     (assert-equal "https://staging.example.com"
                   (origin-for "Staging.example.com" :forwarded-proto "HTTPS"
                                                     :remote-addr "10.0.0.1"))
+    ;; Behind several proxies, the first value is the client's.
+    (loop for (value scheme) in '(("https, http" "https") ("http,https" "http")
+                                  (" https ,http" "https") ("" "http") ("," "http"))
+          do (assert-equal (format nil "~A://staging.example.com" scheme)
+                           (origin-for "staging.example.com" :forwarded-proto value
+                                                             :remote-addr "10.0.0.1")
+                           value))
     (assert-equal "http://dev.example.com:8080" (origin-for "dev.example.com:8080"))
     (assert-equal "https://example.com" (origin-for "staging.example.com:8080"))
     ;; Only a trusted proxy says what the scheme is, and only http or https.

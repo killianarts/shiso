@@ -371,6 +371,16 @@ takes its place."
          (getf env :raw-body)
          t)))
 
+(defun end-body-after-last-chunk (body)
+  "Make the stream BODY end where its chunks do. Otherwise Hunchentoot's goes on
+to read from the connection itself. There it waits for a client that has nothing
+more to send, or takes the client's next request for a part of this one."
+  (let ((stream (if (typep body 'flexi-streams:flexi-stream)
+                    (flexi-streams:flexi-stream-stream body)
+                    body)))
+    (when (typep stream 'chunga:chunked-input-stream)
+      (setf (chunga:chunked-input-stream-eof-after-last-chunk stream) t))))
+
 (defun call-with-chunked-body (env limit function)
   "Read ENV's body, at most LIMIT bytes of it, and call FUNCTION with an env that
 holds it and its length. Past 1 MiB, it is in a temporary file until FUNCTION
@@ -386,11 +396,10 @@ returns."
                  do (incf length count)
                     (when (> length limit)
                       (too-large))
-                    (when (plusp count)
-                      (smart-buffer:write-to-buffer buffer (subseq chunk 0 count)))
-                 ;; A short read is the end. Reading once more would wait for
-                 ;; the client on Hunchentoot, whose stream goes on after it.
-                 while (= count +chunk-size+))
+                    ;; A short read is not the end: a stream may answer with
+                    ;; what it has. See END-BODY-AFTER-LAST-CHUNK.
+                 until (zerop count)
+                 do (smart-buffer:write-to-buffer buffer (subseq chunk 0 count)))
            (setf body (smart-buffer:finalize-buffer buffer))
            (funcall function (list* :raw-body body :content-length length env)))
       (unless (smart-buffer:buffer-on-memory-p buffer)
@@ -411,6 +420,8 @@ that CSRF and controllers find them."
   (lambda (env)
     (let ((limit (max-request-bytes)))
       (check-content-length env limit)
+      (when (chunked-request-p env)
+        (end-body-after-last-chunk (getf env :raw-body)))
       (cond
         ((and (multipart-request-p env)
               (getf env :raw-body)

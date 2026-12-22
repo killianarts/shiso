@@ -263,9 +263,10 @@ is its row, or NIL for a new session. Return RESPONSE, with the cookie if the
 browser needs one."
   (cond
     ((getf options :expire)
-     (cond (row (delete-row (row-id row))
-                (add-cookie response (expired-cookie secure)))
-           (t response)))
+     (when row
+       (delete-row (row-id row)))
+     ;; Without a row too: the browser may hold the ID of an ended session.
+     (add-cookie response (expired-cookie secure)))
     ((and (null row) (zerop (hash-table-count session)))
      response)
     ((or (null row) (getf options :change-id))

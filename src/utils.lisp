@@ -185,9 +185,13 @@ NAME is usually \"module:route\" (e.g. \"articles:index\"); see
 
 (defun request-scheme (env)
   "The scheme the client used for the request ENV, \"http\" or \"https\". A
-proxy in :server/trusted-proxies reports it in X-Forwarded-Proto."
-  (let ((forwarded (and (rate-limit:from-trusted-proxy-p env)
-                        (internal:env-header env "x-forwarded-proto"))))
+proxy in :server/trusted-proxies reports it in X-Forwarded-Proto. When several
+proxies each add a value, as in \"https, http\", the first is the client's."
+  (let* ((header (and (rate-limit:from-trusted-proxy-p env)
+                      (internal:env-header env "x-forwarded-proto")))
+         (forwarded (and (stringp header)
+                         (string-trim '(#\Space #\Tab)
+                                      (subseq header 0 (position #\, header))))))
     (or (find forwarded '("http" "https") :test #'equalp)
         (find (string (or (getf env :url-scheme) "")) '("http" "https")
               :test #'string-equal)

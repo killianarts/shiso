@@ -230,6 +230,63 @@
                        (lambda () (run-uploads (chunked-env (patterned-octets 2000001))
                                                #'seen :limit 2000000))))))
 
+(defclass short-reading-stream (trivial-gray-streams:fundamental-binary-input-stream)
+  ((octets :initarg :octets) (index :initform 0))
+  (:documentation "A stream that answers each read with 1000 bytes at most."))
+
+(defmethod trivial-gray-streams:stream-read-sequence
+    ((stream short-reading-stream) sequence start end &key)
+  (with-slots (octets index) stream
+    (let ((count (min 1000 (- end start) (- (length octets) index))))
+      (replace sequence octets :start1 start :start2 index :end2 (+ index count))
+      (incf index count)
+      (+ start count))))
+
+(defun body-seen (env)
+  "The body that an app inside WRAP-UPLOADS reads from ENV."
+  (let ((seen nil))
+    (run-uploads env (lambda (env)
+                       (setf seen (make-array (getf env :content-length)
+                                              :element-type '(unsigned-byte 8)))
+                       (read-sequence seen (getf env :raw-body))
+                       '(200 () ("ok"))))
+    seen))
+
+(define-test wrap-uploads-reads-on-after-a-short-read ()
+  (let ((body (patterned-octets 100000))
+        (env (chunked-env (octets))))
+    (setf (getf env :raw-body) (make-instance 'short-reading-stream :octets body))
+    (assert-true (equalp body (body-seen env)))))
+
+(defun hunchentoot-body (&rest lines)
+  "A body as Hunchentoot hands it over: LINES, each with a CRLF, from a
+connection. Second value: the connection, to see what is left on it."
+  (let* ((connection (flex:make-in-memory-input-stream
+                      (text-octets (format nil "~{~A~C~C~}"
+                                           (loop for line in lines
+                                                 append (list line #\Return #\Newline))))))
+         (chunked (chunga:make-chunked-stream connection)))
+    (setf (chunga:chunked-stream-input-chunking-p chunked) t)
+    (values (flex:make-flexi-stream chunked :external-format :latin-1) connection)))
+
+(define-test wrap-uploads-stops-after-the-last-chunk ()
+  (multiple-value-bind (body connection)
+      (hunchentoot-body "5" "hello" "3" "abc" "0" "" "GET /next HTTP/1.1")
+    (let ((env (chunked-env (octets))))
+      (setf (getf env :raw-body) body)
+      (assert-true (equalp (text-octets "helloabc") (body-seen env)))
+      ;; The next request is still on the connection.
+      (assert-eql (char-code #\G) (read-byte connection)))))
+
+(define-test wrap-uploads-stops-after-the-last-chunk-of-an-unfinished-multipart-body ()
+  (multiple-value-bind (body connection)
+      (hunchentoot-body "5" "--abc" "0" "" "GET /next HTTP/1.1")
+    (let ((env (chunked-env (octets))))
+      (setf (getf env :raw-body) body
+            (getf env :content-type) "multipart/form-data; boundary=abc")
+      (assert-equal 400 (http-status-of (lambda () (run-uploads env #'echo-app))))
+      (assert-eql (char-code #\G) (read-byte connection)))))
+
 (define-test wrap-uploads-deletes-the-file-of-a-chunked-body ()
   (let ((path nil))
     (assert-error 'simple-error
