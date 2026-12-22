@@ -110,6 +110,9 @@ Serves =/static/*= from the project-wide =static/= directory plus
 every registered module's =static/= directory. See
 [[../how-to/serve-static-files.org][how-to: serve static files]].
 
+A symbolic link works when it leads to a file in the same directory tree.
+One that leads out of it isn't served.
+
 ** Trailing-slash normaliser (installed by =define-application=)
 
 Issues a 301 redirect from =/foo/= to =/foo= for any path longer

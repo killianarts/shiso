@@ -99,6 +99,18 @@ guessing.
   an account.
 - *Security.* A very long password could keep the server busy. The limit
   is now 1024 characters.
+- *Security.* A client without a session cookie never reached a
+  =:by :session= rate limit. It now counts by address.
+- *Security.* A request body sent in chunks had no size limit. It now gets
+  a 413 past =:uploads/max-request-bytes=. Woo also stores less of a large
+  body before it refuses.
+- *Security.* A symbolic link in a =static/= directory or in =:uploads/root=
+  could lead to any file that the server can read.
+- *Security.* A browser or proxy could keep the pages of the admin, and of
+  sign-in and sign-up. They are now sent with =Cache-Control: no-store=.
+- *Security.* Behind a proxy on the same machine that sends only
+  =X-Real-IP=, visitors could see debug pages when debug mode was on.
+- A malformed =If-Modified-Since= header on a static file caused an error.
 - One email address could have several accounts, in different letter cases.
 - Two sign-ups at once with one email address showed an error page to one
   of them.
@@ -158,8 +170,16 @@ guessing.
 14. If your own controller calls =authenticate= or =hash-password=, add
     =:atomic nil= to its URL spec.
 
+15. If a symbolic link in =static/= or in =:uploads/root= leads outside that
+    directory, replace it with the files. Shiso no longer follows it. The
+    directory itself may still be a link.
+16. If you define a =rate-limit-store= subclass, add methods on
+    =store-release= and =store-reset-prefix=. Set
+    =*login-rate-limit-store*= too.
+
 ** Changed
 
+- Live reload works only in a browser on the same machine as the server.
 - Passwords are hashed with Argon2id. Existing passwords keep working, and
   sign-in replaces their old hashes.
 - =make-user= stores email addresses in lowercase, and

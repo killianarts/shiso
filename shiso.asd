@@ -67,6 +67,8 @@
                :trivial-mimes
                :trivial-rfc-1123
                :quri
+               ;; Request bodies: Woo's and Lack's, which Shiso limits
+               :smart-buffer
                ;; The email queue's database. dbd-sqlite3 also needs it, and
                ;; cl-dbi loads that only when a program first connects.
                :sqlite
@@ -79,6 +81,9 @@
                  (:file "internal")
                  ;; Settings: everything after may define or read them.
                  (:file "settings")
+                 ;; Who sent a request: before live reload and the errors,
+                 ;; which show more to a request from this machine.
+                 (:file "client-address")
                  ;; Server-sent events: streams and topics, for live reload,
                  ;; Datastar and HTMX. After settings, before live reload.
                  (:file "sse")

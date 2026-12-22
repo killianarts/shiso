@@ -135,6 +135,14 @@ treats the request as authenticated. Pair with `with-fake-staff'."
         (assert-true (search "link-test-model" (first body))
                      "Dashboard should contain model name in links")))))
 
+(define-test admin-pages-are-never-stored ()
+  (with-fresh-registries
+    (with-fake-staff
+      (let ((app (shiso/cache:wrap-cache-headers
+                  (lambda (env) (lack/component:call (shiso:get-module :shiso-admin) env)))))
+        (assert-equal "no-store" (th:response-header (funcall app (make-staff-env "/"))
+                                                     :cache-control))))))
+
 (define-test admin-returns-404-for-unknown-route ()
   (with-fake-staff
     (let ((module (shiso:get-module :shiso-admin)))

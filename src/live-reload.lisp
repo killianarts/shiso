@@ -1,6 +1,7 @@
 (defpackage #:shiso/live-reload
   (:use #:cl)
   (:local-nicknames (#:settei #:almighty-settei)
+                    (#:client-address #:shiso/client-address)
                     (#:internal #:shiso/internal)
                     (#:sse #:shiso/sse))
   (:export
@@ -128,12 +129,13 @@ compressed: a reload carries a few bytes."
                    :initial-events (list (sse:format-comment "connected")))))
 
 (defun wrap-live-reload (app)
-  "Serve the stream at *PATH* when :server/debugp is true, read for each
-request. Everything else goes to APP."
+  "Serve the stream at *PATH* to a browser on this machine when :server/debugp
+is true, read for each request. Everything else goes to APP."
   (lambda (env)
     (if (and (eq (getf env :request-method) :get)
              (equal (getf env :path-info) *path*)
-             (debugp))
+             (debugp)
+             (client-address:local-request-p env))
         (serve-stream env)
         (funcall app env))))
 

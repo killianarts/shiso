@@ -5,6 +5,8 @@
                     (#:static #:shiso/static)
                     (#:live-reload #:shiso/live-reload)
                     (#:internal #:shiso/internal))
+  (:import-from #:shiso/client-address
+                #:local-request-p)
   (:export
    ;; Conditions
    #:http-error
@@ -255,18 +257,6 @@ negotiation: browsers send text/html, API clients application/json."
                 (not (search "text/html" accept)))
            :json)
           (t :html))))
-
-(defun local-request-p (env)
-  "True only for a request made directly from this machine. One that came
-through a proxy (X-Forwarded-For or Forwarded) is not local even though its
-address is loopback, as with nginx on the same host. A client can only make
-a request less local by adding headers, so debug output can't be forced."
-  (and env
-       (member (getf env :remote-addr) '("127.0.0.1" "::1" "0:0:0:0:0:0:0:1")
-               :test #'equal)
-       (not (request-header env "x-forwarded-for"))
-       (not (request-header env "forwarded"))
-       t))
 
 (defun debug-mode ()
   "NIL, T or :REPL for the current request."

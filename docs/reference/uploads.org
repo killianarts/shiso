@@ -121,6 +121,8 @@ installs it outside the session and CSRF middleware, so you do not add
 it. It does four things:
 
 - It answers 413 when =Content-Length= is over =:uploads/max-request-bytes=.
+- It answers 413 when a body without a =Content-Length= grows past that limit,
+  whatever its type.
   It reads none of the body first.
 - It reads a multipart body in 64 KiB pieces and counts the bytes. It
   answers 413 when the body grows past the limit.

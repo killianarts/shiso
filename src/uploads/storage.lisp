@@ -216,6 +216,15 @@ that no one reads half a file."))
   "The file for KEY under the root of BACKEND. KEY is checked first."
   (internal:file-under (check-key key) (root-directory backend)))
 
+(defun existing-file (backend key)
+  "The file stored for KEY, or NIL. A symbolic link that leads out of the root
+of BACKEND isn't one."
+  (let ((path (key-pathname backend key)))
+    (and (uiop:file-exists-p path)
+         (not (uiop:directory-pathname-p path))
+         (internal:inside-directory-p path (root-directory backend))
+         path)))
+
 (defmethod storage-save ((backend local-storage-backend) source
                          &key key prefix filename content-type)
   (declare (ignore content-type))
@@ -226,6 +235,9 @@ that no one reads half a file."))
     (handler-case
         (progn
           (ensure-directories-exist target)
+          (unless (internal:inside-directory-p (uiop:pathname-directory-pathname target)
+                                               (root-directory backend))
+            (error "The directory of ~A is outside :uploads/root." target))
           (unwind-protect
                (progn
                  (call-with-source-stream
@@ -242,30 +254,23 @@ that no one reads half a file."))
     key))
 
 (defmethod storage-open ((backend local-storage-backend) key)
-  (let ((path (key-pathname backend key)))
-    (when (and (uiop:file-exists-p path) (not (uiop:directory-pathname-p path)))
+  (let ((path (existing-file backend key)))
+    (when path
       (handler-case (open path :element-type '(unsigned-byte 8))
         (error (condition) (fail condition))))))
 
 (defmethod storage-pathname ((backend local-storage-backend) key)
-  (let ((path (key-pathname backend key)))
-    (and (uiop:file-exists-p path)
-         (not (uiop:directory-pathname-p path))
-         path)))
+  (existing-file backend key))
 
 (defmethod storage-delete ((backend local-storage-backend) key)
-  (let ((path (key-pathname backend key)))
-    (handler-case (and (uiop:file-exists-p path)
-                       (not (uiop:directory-pathname-p path))
+  (let ((path (existing-file backend key)))
+    (handler-case (and path
                        (uiop:delete-file-if-exists path)
                        t)
       (error (condition) (fail condition)))))
 
 (defmethod storage-exists-p ((backend local-storage-backend) key)
-  (let ((path (key-pathname backend key)))
-    (and (uiop:file-exists-p path)
-         (not (uiop:directory-pathname-p path))
-         t)))
+  (and (existing-file backend key) t))
 
 ;;; Memory
 

@@ -222,6 +222,14 @@ HTMX's \"stop polling\"."
                        (trivial-utf-8:string-to-utf-8-bytes
                         (format nil "HTTP/1.1 ~D ~A~C~C" status phrase #\Return #\Linefeed)))))))
 
+(defun limit-buffered-bodies ()
+  "Woo stores a whole request before Shiso sees it, up to 1 GiB. Lower that to
+twice :uploads/max-request-bytes. A body between the two gets Shiso's 413 page.
+Woo ends the connection of a larger one."
+  (setf smart-buffer:*default-disk-limit*
+        (max (* 2 (uploads:max-request-bytes))
+             (* 2 smart-buffer:*default-memory-limit*))))
+
 (defmacro start (app &rest args &key host port debugp)
   "Start APP: load the settings unless they are, connect to the database and
 make its tables, and serve on :server/host and :server/port. HOST, PORT and
@@ -261,6 +269,7 @@ connected; unexpected errors show the debug page until one is."))
                                   (internal:format-utc-timestamp) condition))))
   (i18n:ensure-localisations)
   (ensure-woo-status-lines)
+  (limit-buffered-bodies)
   (let ((wrapped (wrap-app (symbol-value app-symbol))))
     (setf *server-connection*
           (clack:clackup (lambda (env) (funcall wrapped env))

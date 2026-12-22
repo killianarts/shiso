@@ -1,6 +1,7 @@
 (defpackage #:shiso/t/rate-limit
   (:use #:cl #:lisp-unit2)
   (:local-nicknames (#:rl #:shiso/rate-limit)
+                    (#:address #:shiso/client-address)
                     (#:errors #:shiso/errors)
                     (#:cache #:shiso/cache)
                     (#:user #:shiso/auth/user)
@@ -261,8 +262,8 @@ the test moves by hand, and debug mode off."
 
 (define-test networks-are-parsed-strictly ()
   (dolist (bad (list "10.0.0.0/+8" "10.0.0.0/ 8" "10.0.0.0/" "10.0.0.0/33" "nginx" 5 nil))
-    (assert-false (rl::parse-network bad) bad))
-  (assert-equal '(:ipv4 167772160 8) (rl::parse-network "10.0.0.0/8")))
+    (assert-false (address::parse-network bad) bad))
+  (assert-equal '(:ipv4 167772160 8) (address::parse-network "10.0.0.0/8")))
 
 (define-test the-connecting-address-is-the-client-by-default ()
   (with-clean-state
@@ -300,7 +301,7 @@ the test moves by hand, and debug mode off."
              (let ((*error-output* (make-string-output-stream)))
                (apply #'address-of remote headers)
                (get-output-stream-string *error-output*))))
-      (let ((rl::*untrusted-proxy-noted* nil))
+      (let ((address::*untrusted-proxy-noted* nil))
         ;; No header, or not from loopback: nothing to say.
         (assert-equal "" (logged "127.0.0.1"))
         (assert-equal "" (logged "203.0.113.5" "x-forwarded-for" "1.2.3.4"))
@@ -309,7 +310,7 @@ the test moves by hand, and debug mode off."
           (assert-true (search ":server/trusted-proxies" text)))
         ;; Once only.
         (assert-equal "" (logged "::1" "x-forwarded-for" "198.51.100.7")))
-      (let ((rl::*untrusted-proxy-noted* nil))
+      (let ((address::*untrusted-proxy-noted* nil))
         ;; A trusted proxy is configured as it should be.
         (shiso:with-settings (:server/trusted-proxies '("127.0.0.1"))
           (assert-equal "" (logged "127.0.0.1" "x-forwarded-for" "198.51.100.7")))

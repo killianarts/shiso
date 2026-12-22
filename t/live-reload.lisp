@@ -71,6 +71,27 @@ and the client it registered. Otherwise return the response."
   (assert-eq :woo (backend-in :production))
   (assert-eq :woo (backend-in :test)))
 
+;;; Who gets the stream ---------------------------------------------------------
+
+(define-test only-this-machine-gets-the-stream ()
+  (shiso:with-settings (:server/debugp t)
+    (with-no-clients
+      (let ((app (live-reload:wrap-live-reload (inner-app))))
+        (flet ((stream-p (&rest env-args)
+                 (functionp (funcall app (apply #'stream-request "/__shiso/live-reload"
+                                                env-args)))))
+          (assert-true (stream-p))
+          (assert-true (stream-p :remote-addr "::1"))
+          (assert-true (stream-p :remote-addr "::ffff:127.0.0.1"))
+          (assert-false (stream-p :remote-addr "203.0.113.5"))
+          (assert-false (stream-p :remote-addr nil))
+          (dolist (name '("x-forwarded-for" "forwarded" "x-real-ip"))
+            (assert-false (stream-p :headers (list name "203.0.113.5")) name))
+          (shiso:with-settings (:server/client-ip-header "CF-Connecting-IP")
+            (assert-false (stream-p :headers '("cf-connecting-ip" "203.0.113.5"))))
+          (shiso:with-settings (:server/trusted-proxies '("127.0.0.0/8"))
+            (assert-false (stream-p))))))))
+
 ;;; The page component --------------------------------------------------------
 
 (define-test ac-live-reload-renders-nothing-without-debug ()

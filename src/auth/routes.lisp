@@ -12,6 +12,8 @@
   (:limit 10 :per :hour :methods :post))
 
 (routing:define-module shiso-auth
+  ;; The forms hold a CSRF token, and what someone typed.
+  (:cache :no-store)
   (:urls
    ;; :atomic nil: hashing a password is slow, and no transaction should wait
    ;; for it.

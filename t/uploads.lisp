@@ -204,6 +204,43 @@
     (assert-equal 413 (http-status-of
                        (lambda () (run-uploads env #'echo-app :limit 100000))))))
 
+(defun chunked-env (body)
+  (let ((env (th:make-test-env "/api" :method :post :body body
+                                      :content-type "application/octet-stream"
+                                      :headers '("transfer-encoding" "chunked"))))
+    (setf (getf env :content-length) nil)
+    env))
+
+(define-test wrap-uploads-limits-a-chunked-body-of-any-type ()
+  (flet ((seen (env)
+           (let ((raw (getf env :raw-body))
+                 (octets (make-array (getf env :content-length)
+                                     :element-type '(unsigned-byte 8))))
+             (list 200 (list :length (getf env :content-length)
+                             :file (typep raw 'file-stream))
+                   (list (read-sequence octets raw) octets)))))
+    (dolist (size '(0 5 65536 65537 2000000))
+      (let* ((body (patterned-octets size))
+             (response (run-uploads (chunked-env body) #'seen :limit 2000000)))
+        (assert-equal size (getf (second response) :length))
+        ;; Past 1 MiB, the body is in a file.
+        (assert-eq (> size 1048576) (getf (second response) :file) size)
+        (assert-true (equalp body (second (third response))) size)))
+    (assert-equal 413 (http-status-of
+                       (lambda () (run-uploads (chunked-env (patterned-octets 2000001))
+                                               #'seen :limit 2000000))))))
+
+(define-test wrap-uploads-deletes-the-file-of-a-chunked-body ()
+  (let ((path nil))
+    (assert-error 'simple-error
+                  (run-uploads (chunked-env (patterned-octets 1500000))
+                               (lambda (env)
+                                 (setf path (pathname (getf env :raw-body)))
+                                 (error "The app fails"))
+                               :limit 2000000))
+    (assert-true path)
+    (assert-false (probe-file path))))
+
 (define-test wrap-uploads-lets-a-body-at-the-limit-through ()
   (let* ((env (multipart-env `(("file" "a.txt" "text/plain" "alpha"))))
          (length (getf env :content-length)))
@@ -643,6 +680,30 @@
                (assert-error 'shiso:upload-invalid-key (shiso:delete-upload "../keep.txt"))
                (assert-true (probe-file outside))))
         (uiop:delete-file-if-exists outside)))))
+
+(define-test local-storage-stays-inside-its-root ()
+  (with-local-storage (dir)
+    (th:with-temp-dir (outside)
+      (with-open-file (out (merge-pathnames "secret.txt" outside) :direction :output)
+        (write-string "secret" out))
+      (ensure-directories-exist (merge-pathnames "a/" dir))
+      (sb-posix:symlink (namestring (merge-pathnames "secret.txt" outside))
+                        (namestring (merge-pathnames "a/link.txt" dir)))
+      (sb-posix:symlink (namestring outside)
+                        (string-right-trim "/" (namestring (merge-pathnames "b" dir))))
+      (dolist (key '("a/link.txt" "b/secret.txt"))
+        (assert-false (shiso/uploads:open-upload key) key)
+        (assert-false (shiso/uploads:upload-pathname key) key)
+        (assert-false (shiso/uploads:upload-exists-p key) key)
+        (assert-false (shiso/uploads:delete-upload key) key))
+      (assert-error 'error (shiso/uploads:store-upload (patterned-octets 5) :key "b/new.bin"))
+      (assert-false (probe-file (merge-pathnames "new.bin" outside)))
+      (assert-true (probe-file (merge-pathnames "secret.txt" outside)))
+      ;; A link between two places inside is fine.
+      (shiso/uploads:store-upload (patterned-octets 5) :key "c/new.bin")
+      (sb-posix:symlink (namestring (merge-pathnames "c/new.bin" dir))
+                        (namestring (merge-pathnames "a/inside.bin" dir)))
+      (assert-true (shiso/uploads:upload-exists-p "a/inside.bin")))))
 
 (define-test local-storage-write-is-atomic ()
   (with-local-storage (dir)

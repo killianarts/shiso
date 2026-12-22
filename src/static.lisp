@@ -229,6 +229,13 @@ Each module's static/ dir is served under /static/<module-name>/."
      shiso/modules:*module-registry*)
     roots))
 
+(defun servable-file-p (file root)
+  "True when FILE is a file in the directory ROOT. A symbolic link that leads
+out of ROOT isn't: it could name any file that the server can read."
+  (and (uiop:file-exists-p file)
+       (not (uiop:directory-pathname-p file))
+       (internal:inside-directory-p file root)))
+
 (defun locate-in-roots (relative-path project-root module-roots)
   "Search for RELATIVE-PATH in PROJECT-ROOT first, then in module roots.
 For module roots, if RELATIVE-PATH starts with a module name, strip it
@@ -239,8 +246,7 @@ those directories."
     (return-from locate-in-roots nil))
   ;; 1. Try project-wide static/ directory first
   (let ((project-file (internal:file-under relative-path project-root)))
-    (when (and (uiop:file-exists-p project-file)
-               (not (uiop:directory-pathname-p project-file)))
+    (when (servable-file-p project-file project-root)
       (return-from locate-in-roots project-file)))
   ;; 2. Try module roots: relative-path = "<module-name>/rest/of/path"
   (let ((slash-pos (position #\/ relative-path)))
@@ -250,8 +256,7 @@ those directories."
              (entry (assoc prefix module-roots :test #'string=)))
         (when entry
           (let ((file (internal:file-under rest (cdr entry))))
-            (when (and (uiop:file-exists-p file)
-                       (not (uiop:directory-pathname-p file)))
+            (when (servable-file-p file (cdr entry))
               file)))))))
 
 (defun locate-static-file (relative-path &key
@@ -283,6 +288,19 @@ too, as it must repeat the headers of a 200."
                rest))
       response))
 
+(defun without-bad-date (env)
+  "ENV, without an If-Modified-Since header that isn't a date. Lack's file app
+signals an error for one, and the header is only a hint."
+  (let* ((headers (getf env :headers))
+         (since (and (hash-table-p headers) (gethash "if-modified-since" headers))))
+    (if (or (null since)
+            (integerp (ignore-errors (trivial-rfc-1123:parse-date since))))
+        env
+        (let ((copy (make-hash-table :test 'equal)))
+          (maphash (lambda (name value) (setf (gethash name copy) value)) headers)
+          (remhash "if-modified-since" copy)
+          (list* :headers copy env)))))
+
 (defun make-static-middleware (app &key (path "/static/") project-root module-roots)
   "Lack middleware that searches multiple roots for static files.
 PROJECT-ROOT is the project-wide static/ directory. When it is NIL or doesn't
@@ -312,7 +330,8 @@ Request flow for /static/books/cover.png:
                   (let ((file-app (make-instance 'lack-app-file
                                                  :file file
                                                  :root (uiop:pathname-directory-pathname file))))
-                    (add-static-cache-control (serve-path file-app env file "utf-8")
+                    (add-static-cache-control (serve-path file-app (without-bad-date env)
+                                                          file "utf-8")
                                               relative))
                   (funcall app env)))
             (funcall app env))))))

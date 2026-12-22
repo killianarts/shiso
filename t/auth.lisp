@@ -258,6 +258,16 @@ against fresh rate limits, so tests run again in one image don't reach them."
     ("password" . ,password)
     ("password-confirm" . ,confirmation)))
 
+(define-test account-pages-are-never-stored ()
+  (let ((app (shiso/cache:wrap-cache-headers
+              (lambda (env) (lack/component:call (shiso:get-module :shiso-auth) env)))))
+    (dolist (path '("/login" "/signup"))
+      (assert-equal "no-store"
+                    (th:response-header
+                     (funcall app (th:make-test-env path :session (new-session)))
+                     :cache-control)
+                    path))))
+
 (define-test auth-pages-render-their-fields ()
   (let ((login (th:response-body (th:call-module :shiso-auth "/login" (new-session))))
         (signup (th:response-body (th:call-module :shiso-auth "/signup" (new-session)))))

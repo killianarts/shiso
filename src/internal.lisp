@@ -34,7 +34,8 @@
    ;; Directories and paths
    #:resolve-existing-directory
    #:safe-relative-path-p
-   #:file-under))
+   #:file-under
+   #:inside-directory-p))
 
 (in-package #:shiso/internal)
 
@@ -125,6 +126,13 @@ directory, and there is no backslash, which would escape a character."
 read as a Lisp namestring, in which \"SYS:\" would name a logical host and so
 lead anywhere."
   (uiop:merge-pathnames* (uiop:parse-unix-namestring relative-path) directory))
+
+(defun inside-directory-p (file directory)
+  "True when FILE exists, and is in DIRECTORY once every symbolic link is
+followed. DIRECTORY may be a link itself."
+  (let ((file (ignore-errors (truename file)))
+        (directory (ignore-errors (truename directory))))
+    (and file directory (uiop:subpathp file directory) t)))
 
 ;;; Plists --------------------------------------------------------------------
 

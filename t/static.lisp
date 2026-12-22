@@ -260,6 +260,54 @@
                               "/static/mod/SHISOTEST:SECRET.TXT"))
             (assert-eq :passed-on (status path) path)))))))
 
+(defun link (target path)
+  (ensure-directories-exist (string-right-trim "/" (namestring path)))
+  (sb-posix:symlink (string-right-trim "/" (namestring target))
+                    (string-right-trim "/" (namestring path))))
+
+(define-test static-middleware-follows-links-only-inside-its-roots ()
+  (with-clean-static-state
+    (with-temp-dir (dir)
+      (let ((project (merge-pathnames "static/" dir))
+            (module (merge-pathnames "modstatic/" dir))
+            (outside (merge-pathnames "outside/" dir)))
+        (write-text (merge-pathnames "a.txt" project) "a")
+        (write-text (merge-pathnames "b.txt" module) "b")
+        (write-text (merge-pathnames "secret.txt" outside) "secret")
+        (link (merge-pathnames "secret.txt" outside) (merge-pathnames "file.txt" project))
+        (link outside (merge-pathnames "folder/" project))
+        (link outside (merge-pathnames "folder/" module))
+        (link (merge-pathnames "a.txt" project) (merge-pathnames "alias.txt" project))
+        ;; A root may be a link itself.
+        (link project (merge-pathnames "current/" dir))
+        (dolist (root (list project (merge-pathnames "current/" dir)))
+          (flet ((status (path)
+                   (static-status path :project-root root :module-roots `(("mod" . ,module)))))
+            (assert-eql 200 (status "/static/a.txt") root)
+            (assert-eql 200 (status "/static/alias.txt") root)
+            (assert-eql 200 (status "/static/mod/b.txt") root)
+            (dolist (path '("/static/file.txt" "/static/folder/secret.txt"
+                            "/static/mod/folder/secret.txt"))
+              (assert-eq :passed-on (status path) path))))))))
+
+(define-test static-files-survive-a-bad-if-modified-since ()
+  (with-clean-static-state
+    (with-temp-dir (dir)
+      (write-text (merge-pathnames "a.txt" dir) "a")
+      (let ((app (shiso/static:make-static-middleware
+                  (lambda (env) (declare (ignore env)) :passed-on)
+                  :project-root dir)))
+        (flet ((status (date)
+                 (let ((env (th:make-test-env "/static/a.txt"
+                                              :headers (list "if-modified-since" date))))
+                   (prog1 (first (funcall app env))
+                     ;; The request itself isn't changed.
+                     (assert-equal date (gethash "if-modified-since" (getf env :headers)))))))
+          (dolist (date '("" "yesterday" "Tue, 99 Foo 2026 99:99:99 GMT" "0"))
+            (assert-eql 200 (status date) date))
+          (assert-eql 200 (status "Tue, 01 Jan 2019 00:00:00 GMT"))
+          (assert-eql 304 (status "Fri, 01 Jan 2055 00:00:00 GMT")))))))
+
 ;;; A program that runs where it wasn't built ----------------------------------
 
 (define-test static-files-fall-back-to-the-current-directory ()

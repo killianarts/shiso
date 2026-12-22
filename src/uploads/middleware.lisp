@@ -1,6 +1,7 @@
 (defpackage #:shiso/uploads/middleware
   (:use #:cl)
   (:local-nicknames (#:errors #:shiso/errors)
+                    (#:internal #:shiso/internal)
                     (#:settei #:almighty-settei))
   (:export
    #:wrap-uploads
@@ -360,24 +361,66 @@ takes its place."
     (when (and (integerp length) (> length limit))
       (too-large))))
 
+;;; A body whose length the client doesn't tell -----------------------------------
+
+(defun chunked-request-p (env)
+  "True when ENV's body comes in chunks, without a Content-Length."
+  (let ((encoding (internal:env-header env "transfer-encoding")))
+    (and (stringp encoding)
+         (search "chunked" encoding :test #'char-equal)
+         (getf env :raw-body)
+         t)))
+
+(defun call-with-chunked-body (env limit function)
+  "Read ENV's body, at most LIMIT bytes of it, and call FUNCTION with an env that
+holds it and its length. Past 1 MiB, it is in a temporary file until FUNCTION
+returns."
+  (let* ((buffer (smart-buffer:make-smart-buffer :memory-limit (min limit +memory-limit+)
+                                                 :disk-limit limit))
+         (chunk (make-array +chunk-size+ :element-type '(unsigned-byte 8)))
+         (length 0)
+         (body nil))
+    (unwind-protect
+         (progn
+           (loop for count = (read-sequence chunk (getf env :raw-body))
+                 do (incf length count)
+                    (when (> length limit)
+                      (too-large))
+                    (when (plusp count)
+                      (smart-buffer:write-to-buffer buffer (subseq chunk 0 count)))
+                 ;; A short read is the end. Reading once more would wait for
+                 ;; the client on Hunchentoot, whose stream goes on after it.
+                 while (= count +chunk-size+))
+           (setf body (smart-buffer:finalize-buffer buffer))
+           (funcall function (list* :raw-body body :content-length length env)))
+      (unless (smart-buffer:buffer-on-memory-p buffer)
+        (ignore-errors
+         (let ((body (or body (smart-buffer:finalize-buffer buffer))))
+           (smart-buffer:delete-stream-file body)
+           (close body)))))))
+
 (defun wrap-uploads (app)
-  "Middleware that reads multipart bodies under a size limit.
+  "Middleware that keeps request bodies under a size limit.
 
 A request with a Content-Length over :uploads/max-request-bytes gets a 413
 before Shiso reads any of it. Shiso reads a multipart body in pieces, and a
-body that grows past the limit gets a 413 too. Shiso deletes the temporary
+body that grows past the limit gets a 413 too. So does any other body that comes
+in chunks, without a Content-Length. Shiso deletes the temporary
 files of the parts when the request ends. Parts stay as Lack makes them, so
 that CSRF and controllers find them."
   (lambda (env)
     (let ((limit (max-request-bytes)))
       (check-content-length env limit)
-      (if (and (multipart-request-p env)
-               (getf env :raw-body)
-               (null (getf env :body-parameters)))
+      (cond
+        ((and (multipart-request-p env)
+              (getf env :raw-body)
+              (null (getf env :body-parameters)))
           (let ((state (make-upload-state)))
             (unwind-protect
                  (let ((params (parse-multipart state (getf env :content-type)
                                                 (getf env :raw-body) limit)))
                    (funcall app (env-with-parameters env params)))
-              (clean-up state)))
-          (funcall app env)))))
+              (clean-up state))))
+        ((chunked-request-p env)
+         (call-with-chunked-body env limit app))
+        (t (funcall app env))))))

@@ -9,6 +9,9 @@ Live reload works only when =:server/debugp= is on. That is the default in
 development. With it off, the live-reload address answers 404 and
 =s:ac-live-reload= renders nothing.
 
+Only a browser on the same machine gets the stream. A phone on your network,
+or a browser outside a Docker container, doesn't reload by itself.
+
 * How it works
 
 Each open tab connects to =/__shiso/live-reload= and waits. Shiso keeps that
