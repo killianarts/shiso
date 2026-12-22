@@ -33,7 +33,7 @@
   "When true, POST, PUT, PATCH and DELETE requests run in one database
 transaction: committed when the request returns a response, rolled back when
 an error leaves it (including SHISO:ABORT-WITH). Like Django's
-ATOMIC_REQUESTS, for unsafe methods only.")
+ATOMIC_REQUESTS, for unsafe methods only. A route with :ATOMIC NIL opts out.")
 
 (defun wrap-atomic-requests (app)
   "Run unsafe-method requests in a transaction (*ATOMIC-REQUESTS*).
@@ -43,7 +43,10 @@ a savepoint. Innermost, inside CSRF, so rejected requests open none.
 
 Email the request sends goes once the transaction commits, and not at all if
 it rolls back. So do the CDN purges it asks for. Files the request stores are
-deleted if it rolls back, and files it deletes go once it commits."
+deleted if it rolls back, and files it deletes go once it commits.
+
+A route with :ATOMIC NIL gets no transaction. Its email, purges and files still
+wait for the request to succeed."
   (lambda (env)
     (if (and *atomic-requests*
              mito:*connection*
@@ -54,8 +57,10 @@ deleted if it rolls back, and files it deletes go once it commits."
             (lambda ()
               (uploads:call-with-upload-transaction
                (lambda ()
-                 (dbi:with-transaction mito:*connection*
-                   (funcall app env))))))))
+                 (if (routing:atomic-request-p app env)
+                     (dbi:with-transaction mito:*connection*
+                       (funcall app env))
+                     (funcall app env))))))))
         (funcall app env))))
 
 (defun render-error-page-in-request (env thunk)

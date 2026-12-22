@@ -19,10 +19,27 @@ The auth subsystem ships:
 (shiso/auth:verify-password PLAINTEXT HASH) => boolean
 #+end_src
 
-Thin wrappers around =cl-pass:hash= / =cl-pass:check-password=.
-PBKDF2-SHA256 with a random salt; the salt+parameters are encoded
-into the hash string. =verify-password= uses constant-time
-comparison internally.
+=hash-password= uses Argon2id with a random salt. The string it returns
+also holds the salt and the parameters. Each call takes about a quarter
+of a second and 19 MiB of memory. Four calls run at once, and others wait.
+
+=verify-password= also accepts the PBKDF2 hashes of Shiso 1.0. It returns
+=NIL= for a hash that is damaged, and compares in constant time. A
+password may have at most 1024 characters.
+
+| =(password-needs-rehash-p HASH)= | true for a hash that =hash-password= wouldn't make now |
+| =(make-unusable-password)=       | a string to store for a user without a password        |
+| =(usable-password-p HASH)=       | true when a password could match =HASH=                |
+
+Sign-in replaces a hash that needs it, while it knows the password.
+
+| Setting                      | Default | Meaning                              |
+|------------------------------+---------+--------------------------------------|
+| =:auth/password-memory=      | =19456= | Memory that one hash takes, in KiB   |
+| =:auth/password-iterations=  | =2=     | Passes over that memory              |
+
+The defaults are the ones OWASP recommends. Raise them if your server can
+afford it. Existing users move to the new values as they sign in.
 
 * User model
 
@@ -40,7 +57,8 @@ comparison internally.
 ** Constructors and lookups
 
 | =(make-user EMAIL PLAINTEXT-PASSWORD &key (is-active t) (is-staff nil))= | create + persist a user, hashing the password |
-| =(find-user-by-email EMAIL)= | first user with =EMAIL= or =NIL= |
+| =(find-user-by-email EMAIL)= | user with =EMAIL=, in any letter case, or =NIL= |
+| =(normalize-email EMAIL)=    | =EMAIL= as =make-user= stores it: lowercase, without outer spaces |
 | =(find-user-by-id ID)=       | by primary key or =NIL=          |
 
 ** Mutators
@@ -211,6 +229,13 @@ with the session. This includes a message that you set after
 Look up by email, verify password, check =is-active=. Returns the
 user or =NIL=. /Does not log in/ — caller decides whether to call
 =login-user=.
+
+It hashes a password in every case. So the time it takes doesn't reveal
+whether an address has an account. On success, it replaces a hash that
+=password-needs-rehash-p= is true for.
+
+Give a route that calls =authenticate= the option =:atomic nil=. Then no
+database transaction stays open during the hashing.
 
 It counts failed attempts per email address and per client address.
 Past either limit, it signals =shiso:too-many-requests= with

@@ -576,6 +576,28 @@ built under the settings now in force."
     (shiso:with-settings (:session/cookie-secure nil)
       (assert-false (search "secure" (session-cookie-after-a-visit) :test #'char-equal)))))
 
+;;; Routes without a transaction --------------------------------------------------------------------
+
+(define-test a-route-can-opt-out-of-the-transaction ()
+  (th:with-isolated-registries (:modules :routes)
+    (with-memory-db
+      (let ((seen '()))
+        (setf (fdefinition 'note-transaction)
+              (lambda (&rest arguments)
+                (declare (ignore arguments))
+                (push (and (dbi:in-transaction mito:*connection*) t) seen)
+                '(200 () ("ok"))))
+        (eval '(shiso:define-module atomic-test
+                (:urls (:POST "/slow/<int:id>" 'note-transaction "slow" :atomic nil)
+                       (:POST "/slow/all" 'note-transaction "all")
+                       (:POST "/usual" 'note-transaction "usual"))))
+        (let* ((name (eval '(shiso:define-application atomic-test-app ()
+                             (:modules ("/a" atomic-test) ("" atomic-test)))))
+               (app (server::wrap-atomic-requests (symbol-value name))))
+          (dolist (path '("/a/slow/1" "/slow/1" "/a/slow/all" "/a/usual" "/usual"))
+            (funcall app (make-env :post path)))
+          (assert-equal '(nil nil t t t) (reverse seen)))))))
+
 ;;; Shiso's CSRF middleware -------------------------------------------------------------------------
 
 (defun csrf-guarded (&optional (handler (lambda (env) (declare (ignore env))

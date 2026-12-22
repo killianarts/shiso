@@ -606,7 +606,7 @@ the test moves by hand, and debug mode off."
   (with-clean-state
     (let ((store shiso:*rate-limit-store*)
           (fake (make-instance 'shiso/auth/user:user :email "bob@example.com"
-                                                     :password-hash "x" :is-active t))
+                                                     :password-hash (shiso:hash-password "x") :is-active t))
           (checks 0)
           (lock (bt:make-lock)))
       (th:with-stubbed-functions

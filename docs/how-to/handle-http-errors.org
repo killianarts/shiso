@@ -163,6 +163,20 @@ leaves it, =abort-with= included, so a request that fails halfway leaves no
 half-written rows. A =dbi:with-transaction= inside a controller becomes a
 savepoint. Turn it off with =(setf s:*atomic-requests* nil)=.
 
+To turn it off for one route, add =:atomic nil= to its URL spec. Do this
+when the controller does slow work, such as hashing a password or calling
+another server. Then open a transaction for the writes alone:
+
+#+begin_src lisp
+(:POST "/import" 'import-view "import" :atomic nil)
+
+(defun import-view ()
+  (let ((rows (fetch-rows)))            ; slow
+    (dbi:with-transaction mito:*connection*
+      (mapc #'save-row rows)))
+  (shiso:redirect-response "/"))
+#+end_src
+
 * Logging
 
 Unexpected errors are logged to =*error-output*= with method, URI and

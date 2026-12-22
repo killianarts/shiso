@@ -11,7 +11,7 @@ chapter spells out the choices and their consequences.
 │  shiso/auth/user      Mito model: user, password-hash,  │
 │                       is-active, is-staff, last-login-at │
 │                                                          │
-│  shiso/auth/password  cl-pass wrapper: hash/verify       │
+│  shiso/auth/password  Argon2id hashes: hash/verify       │
 │                                                          │
 │  shiso/auth/session   - Mito model: session             │
 │                       - DBI session store factory       │
@@ -28,7 +28,7 @@ chapter spells out the choices and their consequences.
 #+end_example
 
 Eight files. ≈400 lines of Lisp. Everything else is provided by
-existing libraries (Lack middlewares, cl-pass, Mito).
+existing libraries (Lack middlewares, Ironclad, Mito).
 
 * The choices
 
@@ -111,6 +111,23 @@ attacker stored in it.
 A stolen cookie would otherwise work forever. A session ends after 14 days
 without a request, and after 30 days in any case. The server keeps both
 limits, because a thief doesn't have to obey a cookie's expiry date.
+
+** A password hash is slow on purpose
+
+Someone who steals the user table can guess passwords as fast as the hash
+allows. Argon2id needs time and memory for every guess. The cost is about
+a quarter of a second per sign-in, and three choices follow from it.
+
+- An address without an account costs the same time as one with an account.
+  Otherwise, the difference would reveal who has an account.
+- =/login= and =/signup= hash outside a database transaction. Otherwise,
+  every sign-in would hold one open.
+- At most four hashes run at once, which bounds the memory they use.
+
+** One account per email address
+
+=make-user= stores an address in lowercase, and =find-user-by-email=
+ignores case. So =Bob@example.com= and =bob@example.com= are one person.
 
 ** A new password signs out every device
 
@@ -207,7 +224,7 @@ guards expect to read =current-user= from them.
 #+begin_example
 src/auth/
 ├── package.lisp          — top-level :export re-exports
-├── password.lisp         — hash/verify wrappers
+├── password.lisp         — Argon2id hashes
 ├── user.lisp             — Mito model + CRUD helpers
 ├── session-store.lisp    — the session table, middleware and cookie
 ├── session.lisp          — current-user, login-user, sign-in limits

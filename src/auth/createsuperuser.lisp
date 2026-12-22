@@ -1,6 +1,7 @@
 (defpackage #:shiso/auth/createsuperuser
   (:use #:cl)
-  (:local-nicknames (#:user #:shiso/auth/user))
+  (:local-nicknames (#:user #:shiso/auth/user)
+                    (#:pw #:shiso/auth/password))
   (:export
    #:create-superuser
    #:superuser-error))
@@ -76,6 +77,8 @@ the CLI layer can print a clean message and exit non-zero."
     (let ((password (or password (prompt-for-password min-password-length))))
       (when (< (length password) min-password-length)
         (fail "Password must be at least ~D characters." min-password-length))
+      (when (> (length password) pw:+max-password-length+)
+        (fail "Password must be at most ~D characters." pw:+max-password-length+))
       (let ((existing (user:find-user-by-email email)))
         (cond
           (existing

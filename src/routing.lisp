@@ -36,6 +36,8 @@
    #:strip-trailing-slash-middleware
    #:make-module-mount-middleware
    #:application-sessionless-prefixes
+   #:application-mounts
+   #:atomic-request-p
    #:set-mount-prefixes
 ))
 
@@ -234,10 +236,10 @@ NIL when a converter rejects its value."
             (push raw args))))))
 
 ;;; What a route was defined with, which MyWay's route doesn't keep: the
-;;; typed pattern (for the debug 404 page) and its converters (for the 405
-;;; probe and SHISO:URL). Weak keys: a redefined route's entry goes with it.
+;;; typed pattern (for the debug 404 page), its converters (for the 405 probe and
+;;; SHISO:URL), and whether its requests run in a transaction. Weak keys: a redefined route's entry goes with it.
 
-(defstruct route-info pattern converters)
+(defstruct route-info pattern converters (atomic t))
 
 (defvar *route-info* (make-hash-table :test 'eq #+sbcl :weakness #+sbcl :key))
 
@@ -371,7 +373,7 @@ name is \"ADMIN:USERS\")."
 
 (defun define-route (method routing-rule &key controller name (regexp nil) (routes *routes*)
                                               module (guard :inherit) (cache :inherit)
-                                              (rate-limit :inherit))
+                                              (rate-limit :inherit) (atomic t))
   "Register ROUTING-RULE on ROUTES (default `*routes*').
 NAME is stored as a MyWay route name keyword (see `coerce-route-name').
 MODULE, a string, names the route \"module:name\" in the access log.
@@ -379,7 +381,8 @@ GUARD is a guard spec such as (:require :login), or NIL for none. :INHERIT,
 the default, means the guard of the module that owns ROUTES. CACHE is the
 route's cache policy (see `define-module'), and :INHERIT the module's.
 RATE-LIMIT is the route's rate limit (see `define-module'), and :INHERIT the
-module's.
+module's. With ATOMIC NIL, a request to the route doesn't run in a transaction
+(see SHISO:*ATOMIC-REQUESTS*).
 Module routes should use a short name unique within that module's
 mapper (e.g. \"index\"); reverse URLs with `shiso:url' as
 \"module:index\". Global `define-routes' may use a unique dotted name
@@ -414,7 +417,8 @@ on the shared mapper."
                                                    :regexp regexp)))
           (when route
             (setf (gethash route *route-info*)
-                  (make-route-info :pattern routing-rule :converters converters))))))))
+                  (make-route-info :pattern routing-rule :converters converters
+                                   :atomic atomic))))))))
 
 (defmacro define-routes (module &rest args)
   "Register routes on the global `*routes*' mapper.
@@ -470,7 +474,8 @@ Usage:
     (:urls (:GET         \"/\"       'controllers:index  \"index\")
            ((:GET :POST) \"/create\" 'controllers:create \"create\")))
 
-Each URL spec is (METHOD PATH CONTROLLER NAME &key GUARD CACHE RATE-LIMIT).
+Each URL spec is (METHOD PATH CONTROLLER NAME &key GUARD CACHE RATE-LIMIT
+ATOMIC).
 METHOD can be a keyword or a list of keywords.
 Routes are registered with their original paths on the module's own
 mapper under the short NAME (e.g. :INDEX). Reverse with
@@ -491,6 +496,11 @@ spec's own :CACHE replaces it for that route. A policy is a name from
 such as (:page :tags (\"magazine\")); :no-store, :private or :none; or a plist
 such as (:public :max-age 60). :CACHE NIL or :NONE gives a route no policy.
 Without the option, a route sends no cache headers. See `shiso/cache'.
+
+:atomic nil on a URL spec keeps its requests out of the transaction that a
+POST, PUT, PATCH or DELETE request runs in (see SHISO:*ATOMIC-REQUESTS*). Use it
+for a controller that does something slow, such as hashing a password, and open
+a transaction there with DBI:WITH-TRANSACTION if it needs one.
 
 A :rate-limit option limits how often one client may call each route in the
 module, and a URL spec's own :RATE-LIMIT replaces it for that route. A limit
@@ -546,7 +556,7 @@ paths, relative to the project's root, under the current directory.
                  append
                  (destructuring-bind (method path controller route-name
                                       &key (guard :inherit) (cache :inherit)
-                                        (rate-limit :inherit))
+                                        (rate-limit :inherit) (atomic t))
                      url-spec
                    (let* ((controller-symbol (to-symbol-form controller))
                           (methods (if (listp method) method (list method))))
@@ -561,7 +571,9 @@ paths, relative to the project's root, under the current directory.
                                       ,@(unless (eq cache :inherit)
                                           `(:cache ',cache))
                                       ,@(unless (eq rate-limit :inherit)
-                                          `(:rate-limit ',rate-limit)))))))
+                                          `(:rate-limit ',rate-limit))
+                                      ,@(unless atomic
+                                          `(:atomic nil)))))))
          (modules:register-module ,module-keyword
                           (make-instance 'modules:module
                                          :routes ,module-routes-var
@@ -687,9 +699,12 @@ the project's static/ directory and per-module static/ directories."
       ;; Read by SHISO:START, which wraps the app in the session middleware.
       (setf (shiso/routing:application-sessionless-prefixes ,app-var) ',sessionless)
       ;; SHISO:URL knows each module's prefix before its first request.
-      (shiso/routing:set-mount-prefixes
-       ',(loop for (prefix mod-name) in modules
-               collect (cons prefix (intern (string-upcase (symbol-name mod-name)) :keyword))))
+      (let ((mounts ',(loop for (prefix mod-name) in modules
+                            collect (cons prefix (intern (string-upcase (symbol-name mod-name))
+                                                         :keyword)))))
+        (shiso/routing:set-mount-prefixes mounts)
+        ;; For the routes with :ATOMIC NIL.
+        (setf (shiso/routing:application-mounts ,app-var) mounts))
       ',app-var)))
 
 (defun parse-mount (entry)
@@ -723,6 +738,42 @@ the other mount binds its prefix dynamically for that request."
 
 (defun (setf application-sessionless-prefixes) (prefixes app)
   (setf (gethash app *sessionless-prefixes*) prefixes))
+
+(defvar *application-mounts* (make-hash-table :test 'eq #+sbcl :weakness #+sbcl :key)
+  "Application function → its mounts, a list of (PREFIX . MODULE-KEYWORD).")
+
+(defun application-mounts (app)
+  (values (gethash app *application-mounts*)))
+
+(defun (setf application-mounts) (mounts app)
+  (setf (gethash app *application-mounts*) mounts))
+
+(defun path-under-prefix (path prefix)
+  "PATH as the module mounted at PREFIX sees it, or NIL when it isn't there."
+  (let ((length (length prefix)))
+    (and (<= length (length path))
+         (string= prefix path :end2 length)
+         (or (zerop length)
+             (= length (length path))
+             (char= (char path length) #\/))
+         (canonicalize-path (subseq path length)))))
+
+(defun atomic-request-p (app env)
+  "False when ENV is for a route of the application APP that was defined with
+:ATOMIC NIL. The transaction opens before the request is dispatched, so this
+looks for the route itself."
+  (let ((method (getf env :request-method))
+        (path (getf env :path-info)))
+    (loop for (prefix . module-name) in (application-mounts app)
+          for module = (gethash module-name modules:*module-registry*)
+          for local-path = (and module path (path-under-prefix path prefix))
+          never (and local-path
+                     (loop for route in (myway:mapper-routes
+                                         (routes-mapper (modules:module-routes module)))
+                           for info = (gethash route *route-info*)
+                             thereis (and info
+                                          (not (route-info-atomic info))
+                                          (route-accepts-path-p route method local-path)))))))
 
 (defvar *auto-options* t
   "When true, an OPTIONS request for a path some route serves, but not with

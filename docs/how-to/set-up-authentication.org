@@ -20,7 +20,7 @@ End state after following this guide:
 - Shiso checked out and loadable in your image.
 - A reachable database (Postgres, SQLite, or MySQL — anything Mito
   supports).
-- =cl-pass=, =marshal= and =lack-middleware-csrf= available. They are already in
+- =ironclad=, =marshal= and =lack-middleware-csrf= available. They are already in
   =shiso.asd='s =:depends-on=; if your =vendored/= tree is missing
   them, run =vend get=.
 
@@ -237,7 +237,7 @@ session cookie isn't being sent. Check that the browser has a
 =lack.session= cookie and that your form includes the token from
 =lack/middleware/csrf:csrf-token=.
 
-** =cl-pass= isn't found at load time
+** =ironclad= isn't found at load time
 
 Run =vend get= from the shiso checkout — the system declares it as a
 dependency but your =vendored/= tree may not have it yet.

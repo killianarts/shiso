@@ -31,6 +31,55 @@
     (assert-false (string= h1 h2)
                   "Two hashes of the same password should differ (salt)")))
 
+;; What Shiso 1.0 stored for "correct horse", and what the argon2 program, the
+;; reference implementation, prints for "password" and the salt "somesalt".
+(defparameter *shiso-1-hash*
+  (concatenate 'string "PBKDF2$SHA256:20000$000102030405060708090a0b0c0d0e0f$"
+               (ironclad:byte-array-to-hex-string
+                (ironclad:pbkdf2-hash-password
+                 (ironclad:ascii-string-to-byte-array "correct horse")
+                 :salt (ironclad:hex-string-to-byte-array "000102030405060708090a0b0c0d0e0f")
+                 :digest :sha256 :iterations 20000))))
+
+(defparameter *reference-hash*
+  "$argon2id$v=19$m=256,t=2,p=1$c29tZXNhbHQ$nf65EOgLrQMR/uIPnA4rEsF5h7TKyQwu9U1bMCHGi/4")
+
+(define-test password-hashes-of-other-programs-verify ()
+  (assert-true (pw:verify-password "password" *reference-hash*))
+  (assert-false (pw:verify-password "Password" *reference-hash*))
+  (assert-true (pw:verify-password "correct horse" *shiso-1-hash*))
+  (assert-false (pw:verify-password "correct horsf" *shiso-1-hash*)))
+
+(define-test password-hashing-uses-the-settings ()
+  (let ((pw::*parameters* nil))
+    (assert-true (eql 0 (search "$argon2id$v=19$m=19456,t=2,p=1$" (pw:hash-password "a"))))
+    (shiso:with-settings (:auth/password-memory 8000 :auth/password-iterations 1)
+      (let ((hash (pw:hash-password "a")))
+        (assert-true (eql 0 (search "$argon2id$v=19$m=8000,t=1,p=1$" hash)))
+        (assert-true (pw:verify-password "a" hash))
+        (assert-false (pw:password-needs-rehash-p hash))
+        (shiso:with-settings (:auth/password-iterations 3)
+          (assert-true (pw:password-needs-rehash-p hash)))))))
+
+(define-test damaged-password-hashes-match-nothing ()
+  (dolist (hash (list nil "" "!" "$" "garbage" 42 (pw:make-unusable-password)
+                      "PBKDF2$NOSUCHDIGEST7:1$00$00" "PBKDF2$SHA256:x$00$00"
+                      "PBKDF2$SHA256:0$00$00" "PBKDF2$SHA256:1$0$0" "PBKDF2$SHA256:1$00$"
+                      "$argon2id$v=19$m=0,t=2,p=1$c29tZXNhbHQ$nf65EOgLrQMR/uIPnA4rEsF5"
+                      "$argon2id$v=19$m=9999999,t=2,p=1$c29tZXNhbHQ$nf65EOgLrQMR/uIPnA4rEsF5"
+                      "$argon2id$v=19$m=256,t=2,p=4$c29tZXNhbHQ$nf65EOgLrQMR/uIPnA4rEsF5"
+                      (format nil "~A~%" *reference-hash*)))
+    (assert-eq nil (pw:verify-password "password" hash) hash)
+    (assert-eq nil (pw:usable-password-p hash) hash)
+    (assert-true (pw:password-needs-rehash-p hash) hash))
+  (assert-eq nil (find-symbol "PBKDF2-NOSUCHDIGEST7" :keyword)))
+
+(define-test passwords-have-a-greatest-length ()
+  (let ((longest (make-string 1024 :initial-element #\語)))
+    (assert-true (pw:verify-password longest (pw:hash-password longest)))
+    (assert-error 'error (pw:hash-password (concatenate 'string longest "a")))
+    (assert-eq nil (pw:verify-password (concatenate 'string longest "a") *reference-hash*))))
+
 ;;; ----------------------------------------------------------------------
 ;;; Guards — purely functional via `evaluate-guard'.
 
@@ -280,6 +329,111 @@ against fresh rate limits, so tests run again in one image don't reach them."
                                   :method :POST
                                   :params '(("email" . "a@b.co")))))
     (assert-eql 400 (th:response-status response))))
+
+(defmacro with-users (&body body)
+  `(th:with-memory-db (:tables (user:user))
+     (th:with-isolated-registries (:rate-limits)
+       ,@body)))
+
+(defun stored-hash (email)
+  (user:user-password-hash (user:find-user-by-email email)))
+
+(define-test an-email-address-has-one-account-in-any-case ()
+  (with-users
+    (let ((bob (user:make-user (format nil " Bob@Example.COM~%") "secretpass1")))
+      (assert-equal "bob@example.com" (user:user-email bob))
+      (dolist (email '("bob@example.com" "BOB@example.com" " bob@example.com "))
+        (assert-true (user:find-user-by-email email) email)
+        (assert-true (shiso:authenticate email "secretpass1") email))
+      (assert-equal '("A user with that email already exists.")
+                    (cs:field-errors (signup "BOB@EXAMPLE.com" "longenough1") "email")))))
+
+(define-test an-account-of-shiso-1-with-capitals-still-signs-in ()
+  (with-users
+    (flet ((old-user (email password)
+             (let ((user (user:make-user "x@example.com" password)))
+               (setf (user:user-email user) email)
+               (mito:save-dao user))))
+      (old-user "Bob@example.com" "first-password")
+      (old-user "BOB@example.com" "second-password")
+      ;; The exact address first, then the oldest.
+      (assert-equal "BOB@example.com"
+                    (user:user-email (shiso:authenticate "BOB@example.com" "second-password")))
+      (assert-equal "Bob@example.com"
+                    (user:user-email (shiso:authenticate "bob@example.com" "first-password"))))))
+
+(define-test signing-in-replaces-an-old-password-hash ()
+  (with-users
+    (let ((bob (user:make-user "bob@example.com" "x")))
+      (setf (user:user-password-hash bob) *shiso-1-hash*)
+      (mito:save-dao bob))
+    (assert-false (shiso:authenticate "bob@example.com" "wrong"))
+    (assert-equal *shiso-1-hash* (stored-hash "bob@example.com"))
+    (assert-true (shiso:authenticate "bob@example.com" "correct horse"))
+    (let ((hash (stored-hash "bob@example.com")))
+      (assert-true (eql 0 (search "$argon2id$" hash)))
+      (assert-true (shiso:authenticate "bob@example.com" "correct horse"))
+      ;; A hash that is up to date stays.
+      (assert-equal hash (stored-hash "bob@example.com")))))
+
+(define-test every-sign-in-attempt-hashes-a-password ()
+  (with-users
+    (user:make-user "active@example.com" "secretpass1")
+    (user:make-user "inactive@example.com" "secretpass1" :is-active nil)
+    (let ((outside (user:make-user "outside@example.com" "secretpass1")))
+      (setf (user:user-password-hash outside) (pw:make-unusable-password))
+      (mito:save-dao outside))
+    (pw:verify-dummy-password "a")
+    (let ((hashes 0)
+          (argon2id #'pw::argon2id))
+      (th:with-stubbed-functions
+          ((pw::argon2id (lambda (&rest arguments)
+                           (incf hashes)
+                           (apply argon2id arguments))))
+        (dolist (email '("active@example.com" "inactive@example.com" "outside@example.com"
+                         "nobody@example.com" "" nil))
+          (setf hashes 0)
+          (assert-false (shiso:authenticate email "wrongpass"))
+          (assert-eql 1 hashes email)))
+      (assert-false (shiso:authenticate "inactive@example.com" "secretpass1")))))
+
+(define-test two-sign-ups-at-once-make-one-account ()
+  (with-users
+    (user:make-user "alice@example.com" "secretpass1")
+    (let ((find #'user:find-user-by-email)
+          (calls 0))
+      ;; The other sign-up finishes after this one has looked for the address.
+      (th:with-stubbed-functions
+          ((user:find-user-by-email (lambda (email)
+                                      (and (> (incf calls) 1) (funcall find email)))))
+        (let* ((session (new-session))
+               (response (submit "/signup" session
+                                 (signup-params "alice@example.com" "secretpass2"))))
+          (assert-eql 200 (th:response-status response))
+          (assert-true (search "A user with that email already exists."
+                               (th:response-body response)))
+          (assert-false (gethash :user-id session)))))
+    (assert-eql 1 (mito:count-dao 'user:user))))
+
+(define-test sign-in-hashes-outside-a-transaction ()
+  (with-users
+    (user:make-user "bob@example.com" "secretpass1")
+    (let ((seen '()))
+      (th:with-stubbed-functions
+          ((user:check-password (lambda (user password)
+                                  (declare (ignore user password))
+                                  (push (and (dbi:in-transaction mito:*connection*) t) seen)
+                                  nil)))
+        (let* ((name (eval '(shiso:define-application atomic-auth-app ()
+                             (:modules ("/account" shiso-auth)))))
+               (app (shiso/server::wrap-atomic-requests (symbol-value name))))
+          (dolist (path '("/account/login" "/account/login/"))
+            (funcall app (th:make-test-env
+                          path :method :POST :session (new-session)
+                          :body (th:form-body '(("email" . "bob@example.com")
+                                                ("password" . "secretpass1"))))))))
+      ;; The second path redirects, without the slash.
+      (assert-equal '(nil) seen))))
 
 ;;; ----------------------------------------------------------------------
 ;;; Routing — auth module is registered and admin module carries the

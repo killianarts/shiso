@@ -10,7 +10,7 @@ companion to this page.
 
 A unified user model (like Django's =auth.User=) backed by Mito, with:
 
-- Email + password credentials (hashed with =cl-pass= / PBKDF2-SHA256).
+- Email + password credentials (hashed with Argon2id).
 - DB-backed sessions via Lack's session middleware + DBI store.
 - CSRF protection on state-changing requests (POST/PUT/DELETE/PATCH).
 - Module-level guards (gate an entire =define-module= behind login or

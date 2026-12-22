@@ -10,6 +10,7 @@
    #:user-is-staff
    #:user-last-login-at
    #:make-user
+   #:normalize-email
    #:find-user-by-email
    #:find-user-by-id
    #:set-password
@@ -39,18 +40,36 @@
   (:table-name "shiso_user")
   (:unique-keys email))
 
+(defun normalize-email (email)
+  "EMAIL as Shiso stores it: lowercase, without space around it. So one
+address can't have two accounts, and people may type it either way."
+  (string-downcase
+   (string-trim '(#\Space #\Tab #\Newline #\Return #\Page #\No-break_space) email)))
+
 (defun make-user (email plaintext-password &key (is-active t) (is-staff nil))
-  "Create and persist a new user. Hashes PLAINTEXT-PASSWORD before storing."
+  "Create and persist a new user. Stores EMAIL normalized, and hashes
+PLAINTEXT-PASSWORD before storing."
   (mito:create-dao 'user
-                   :email email
+                   :email (normalize-email email)
                    :password-hash (pw:hash-password plaintext-password)
                    :is-active is-active
                    :is-staff is-staff))
 
 (defun find-user-by-email (email)
-  "Return the user with EMAIL, or NIL."
-  (when (and email (stringp email) (plusp (length email)))
-    (mito:find-dao 'user :email email)))
+  "Return the user with EMAIL, in any letter case, or NIL.
+
+Shiso 1.0 kept the letter case, so one address may have several accounts from
+then. The one whose address is exactly EMAIL is first, then the one in
+lowercase, and then the oldest."
+  (when (and (stringp email) (plusp (length email)))
+    ;; The unique key serves the first two. LOWER reads the whole table, so it
+    ;; is last, for an address that Shiso 1.0 stored with capitals.
+    (or (mito:find-dao 'user :email email)
+        (mito:find-dao 'user :email (normalize-email email))
+        (first (mito:select-dao 'user
+                 (sxql:where (:= (:lower :email) (normalize-email email)))
+                 (sxql:order-by :id)
+                 (sxql:limit 1))))))
 
 (defun find-user-by-id (id)
   "Return the user with primary key ID, or NIL."

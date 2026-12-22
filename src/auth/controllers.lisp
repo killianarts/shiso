@@ -6,6 +6,7 @@
                     (#:cs #:shiso/changesets)
                     (#:auth-changesets #:shiso/auth/changesets)
                     (#:session #:shiso/auth/session)
+                    (#:user #:shiso/auth/user)
                     (#:guards #:shiso/auth/guards)
                     (#:errors #:shiso/errors)
                     (#:i18n #:shiso/i18n))
@@ -89,16 +90,28 @@
     (session:logout-user))
   (utils:redirect-response guards:*post-login-redirect*))
 
+(defun sign-up (changeset)
+  "Make the user that CHANGESET describes, and sign them in. Return NIL, with an
+error in CHANGESET, when another request has just taken the email address."
+  (let ((email (cs:cleaned-value changeset 'email)))
+    (handler-case
+        ;; Both or neither: the route has no transaction of its own.
+        (dbi:with-transaction mito:*connection*
+          (session:login-user
+           (user:make-user email (cs:cleaned-value changeset 'password))))
+      ;; Not DBI:DBI-ERROR: the SQLite driver lets some of its own errors out.
+      (error (condition)
+        (unless (user:find-user-by-email email)
+          (error condition))
+        (auth-changesets:add-email-taken-error changeset)
+        nil))))
+
 (defun signup-view ()
   (if (not (utils:post-request-p))
       (render-signup-page (cs:cast 'auth-changesets:signup-changeset))
       (let ((changeset (cs:cast 'auth-changesets:signup-changeset
                                 :data (cs:request-params))))
-        (cond
-          ((cs:validate-changeset changeset)
-           (session:login-user
-            (shiso/auth/user:make-user (cs:cleaned-value changeset 'email)
-                                       (cs:cleaned-value changeset 'password)))
-           (utils:redirect-response guards:*post-login-redirect*))
-          (t
-           (render-signup-page changeset))))))
+        (if (and (cs:validate-changeset changeset)
+                 (sign-up changeset))
+            (utils:redirect-response guards:*post-login-redirect*)
+            (render-signup-page changeset)))))

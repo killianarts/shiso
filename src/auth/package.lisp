@@ -2,7 +2,10 @@
   (:use #:cl)
   (:import-from #:shiso/auth/password
                 #:hash-password
-                #:verify-password)
+                #:verify-password
+                #:password-needs-rehash-p
+                #:make-unusable-password
+                #:usable-password-p)
   (:import-from #:shiso/auth/user
                 #:user
                 #:user-email
@@ -11,6 +14,7 @@
                 #:user-is-staff
                 #:user-last-login-at
                 #:make-user
+                #:normalize-email
                 #:find-user-by-email
                 #:find-user-by-id
                 #:set-password
@@ -53,6 +57,9 @@
    ;; Password
    #:hash-password
    #:verify-password
+   #:password-needs-rehash-p
+   #:make-unusable-password
+   #:usable-password-p
    ;; User
    #:user
    #:user-email
@@ -61,6 +68,7 @@
    #:user-is-staff
    #:user-last-login-at
    #:make-user
+   #:normalize-email
    #:find-user-by-email
    #:find-user-by-id
    #:set-password

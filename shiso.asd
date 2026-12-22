@@ -39,9 +39,8 @@
                :cl-ppcre
                ;; Pattern Matching
                :trivia
-               ;; Auth
-               :cl-pass
-               ;; Content hashing for cached-static / collect-static :hash
+               ;; Password hashes and session IDs, and content hashing for
+               ;; cached-static / collect-static :hash
                :ironclad
                ;; CLI
                :clingon

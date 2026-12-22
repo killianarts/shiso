@@ -109,6 +109,10 @@
   (:import-from #:shiso/auth
                 #:hash-password
                 #:verify-password
+                #:password-needs-rehash-p
+                #:make-unusable-password
+                #:usable-password-p
+                #:normalize-email
                 #:user
                 #:user-email
                 #:user-is-active
@@ -741,6 +745,10 @@
    ;; Auth
    #:hash-password
    #:verify-password
+   #:password-needs-rehash-p
+   #:make-unusable-password
+   #:usable-password-p
+   #:normalize-email
    #:user
    #:user-email
    #:user-is-active

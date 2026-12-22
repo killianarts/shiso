@@ -66,6 +66,12 @@ guessing.
   they change their password.
 - =*session-keys-kept-at-login*= lists the session values that signing in
   keeps, such as a cart.
+- The =:auth/password-memory= and =:auth/password-iterations= settings, for
+  the cost of a password hash.
+- =password-needs-rehash-p=, =make-unusable-password=, =usable-password-p=
+  and =normalize-email=.
+- =:atomic nil= on a URL spec keeps a route's requests out of the database
+  transaction.
 
 ** Fixed
 
@@ -87,6 +93,15 @@ guessing.
 - *Security.* The CSRF token stayed the same after sign-in.
 - *Security.* Someone able to write to the session table could run code in
   the server.
+- *Security.* The time a sign-in took revealed whether an email address had
+  an account.
+- *Security.* A very long password could keep the server busy. The limit
+  is now 1024 characters.
+- One email address could have several accounts, in different letter cases.
+- Two sign-ups at once with one email address showed an error page to one
+  of them.
+- =verify-password= signaled an error for a damaged hash. It now returns
+  =NIL=.
 - A slow request could bring back a session that a sign-out had deleted.
 - A very long =q= value in =Accept-Language= no longer causes an error.
 - Languages with the same =q= in =Accept-Language= keep the header's
@@ -127,9 +142,27 @@ guessing.
     now makes only =shiso_session=.
 11. If you look up a field from =parse-body-params= with a keyword made
     while the program runs, look for its string name too.
+12. Find the email addresses that have more than one account:
+
+    #+begin_src sql
+    SELECT LOWER(email), COUNT(*) FROM shiso_user
+    GROUP BY LOWER(email) HAVING COUNT(*) > 1;
+    #+end_src
+
+    Merge or rename those accounts. Until then, an address typed exactly as
+    stored finds its own account, and any other spelling finds the oldest.
+13. If your code uses =cl-pass=, add it to your own system's =:depends-on=.
+    Shiso no longer loads it.
+14. If your own controller calls =authenticate= or =hash-password=, add
+    =:atomic nil= to its URL spec.
 
 ** Changed
 
+- Passwords are hashed with Argon2id. Existing passwords keep working, and
+  sign-in replaces their old hashes.
+- =make-user= stores email addresses in lowercase, and
+  =find-user-by-email= ignores letter case.
+- =/login= and =/signup= no longer run in one database transaction.
 - =authenticate= signals =too-many-requests= when an email address or a
   client address has no attempts left. The built-in =/login= page shows
   the form again, with status 429. Your own controllers get a 429 page,

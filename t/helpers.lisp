@@ -29,6 +29,10 @@
 
 (in-package #:shiso/t/helpers)
 
+;; A hash of 19 MiB takes a quarter of a second. The tests' take none, except
+;; where a test binds this to NIL.
+(setf shiso/auth/password::*parameters* '(8 1))
+
 ;;; HTTP environments & responses ---------------------------------------------
 
 (defun make-test-env (path &key (method :GET) (query nil query-p)

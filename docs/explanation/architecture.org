@@ -34,7 +34,7 @@ individual subsystems.
 │   ├── myway         — URL routing                    │
 │   ├── mito + sxql   — ORM                            │
 │   ├── almighty-html — HTML DSL                       │
-│   ├── cl-pass       — password hashing               │
+│   ├── ironclad      — password hashing, digests      │
 │   ├── lack-middleware-csrf — security                │
 │   ├── marshal       — session data as text           │
 │   └── fluent + plurals — FTL catalogs, CLDR plurals  │

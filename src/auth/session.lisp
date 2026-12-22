@@ -1,6 +1,7 @@
 (defpackage #:shiso/auth/session
   (:use #:cl)
   (:local-nicknames (#:user #:shiso/auth/user)
+                    (#:pw #:shiso/auth/password)
                     (#:store #:shiso/auth/session-store)
                     (#:req #:lack/request)
                     (#:settei #:almighty-settei)
@@ -211,11 +212,8 @@ limit off."
   :minimum 1
   :default 900)
 
-(defun normalize-email (email)
-  (string-downcase (string-trim '(#\Space #\Tab) email)))
-
 (defun account-key (email)
-  (format nil "login:account:~A" (normalize-email email)))
+  (format nil "login:account:~A" (user:normalize-email email)))
 
 (defun ip-key (ip)
   "The key for the client address IP. It is normalized and bucketed as route
@@ -267,6 +265,15 @@ together and all try a password."
            (unless allowed
              (refuse-attempt seconds))))))))
 
+(defun password-matches-p (user plaintext-password)
+  "True when USER, who may be NIL, is active and has PLAINTEXT-PASSWORD. A
+password is hashed in every case, so that the time it takes doesn't tell
+whether there's an account, or whether it is active."
+  (let ((matches (if (and user (pw:usable-password-p (user:user-password-hash user)))
+                     (user:check-password user plaintext-password)
+                     (pw:verify-dummy-password plaintext-password))))
+    (and matches (user:user-is-active user))))
+
 (defun authenticate (email plaintext-password
                      &key (rate-limit t) (client-address nil client-address-p))
   "Return the user matching EMAIL + PLAINTEXT-PASSWORD, or NIL.
@@ -276,7 +283,12 @@ Failed attempts are counted per email address and per client address (see
 :auth/login-account-limit and :auth/login-ip-limit). Past either limit, this
 signals SHISO:TOO-MANY-REQUESTS with Retry-After, without checking the
 password. A success clears the email address's count, but not the client
-address's. CLIENT-ADDRESS defaults to the current request's. With
+address's. A hash from an older version of Shiso, or made with other
+:auth/password- settings, is replaced on success.
+
+This hashes a password, which takes about a quarter of a second. Give a route
+that calls it :atomic nil, so that no transaction is open meanwhile.
+CLIENT-ADDRESS defaults to the current request's. With
 RATE-LIMIT NIL, nothing is counted or checked."
   (let* ((limiting (and rate-limit (rate-limit:rate-limit-enabled-p)))
          (account (and limiting (account-limit email)))
@@ -288,9 +300,10 @@ RATE-LIMIT NIL, nothing is counted or checked."
     (claim-attempt account ip)
     (let ((u (user:find-user-by-email email)))
       (cond
-        ((and u
-              (user:user-is-active u)
-              (user:check-password u plaintext-password))
+        ((password-matches-p u plaintext-password)
+         ;; An older hash becomes one of today's, while the password is known.
+         (when (pw:password-needs-rehash-p (user:user-password-hash u))
+           (user:set-password u plaintext-password))
          (when account
            (rate-limit:store-reset rate-limit:*rate-limit-store* (first account)))
          u)

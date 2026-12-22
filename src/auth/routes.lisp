@@ -13,7 +13,9 @@
 
 (routing:define-module shiso-auth
   (:urls
-   ((:GET :POST) "/login"  'controllers:login-view  "login")
+   ;; :atomic nil: hashing a password is slow, and no transaction should wait
+   ;; for it.
+   ((:GET :POST) "/login"  'controllers:login-view  "login" :atomic nil)
    (:POST        "/logout" 'controllers:logout-view "logout")
    ((:GET :POST) "/signup" 'controllers:signup-view "signup"
-    :rate-limit :auth-signup)))
+    :rate-limit :auth-signup :atomic nil)))

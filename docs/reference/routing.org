@@ -52,6 +52,9 @@ Each =URL-SPEC= is =(METHOD PATH CONTROLLER NAME &key GUARD CACHE RATE-LIMIT)=:
 - *CACHE* — optional. =:cache POLICY= replaces the module's cache policy
   for this route, and =:cache nil= removes it. See
   [[file:caching.org][reference: caching]].
+- *ATOMIC* — optional. =:atomic nil= keeps the route's requests out of
+  the transaction that a POST, PUT, PATCH or DELETE request runs in. See
+  [[file:../how-to/handle-http-errors.org][how-to: handle HTTP errors]].
 - *RATE-LIMIT* — optional. =:rate-limit SPEC= replaces the module's rate
   limit for this route, and =:rate-limit nil= removes it. The limit is
   checked before the guard and the controller. See
