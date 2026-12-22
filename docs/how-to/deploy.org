@@ -147,10 +147,20 @@ Terminate TLS at the reverse proxy. The Lisp server itself doesn't
 do TLS — Woo could be made to with libuv, but it's simpler to let
 nginx/Caddy handle certificates and certbot.
 
-If your =shiso/auth:*post-login-redirect*= or any external link
-needs the absolute URL, make sure your reverse proxy forwards
-=X-Forwarded-Proto=. =shiso:absolute-url= reads the request's URI
-scheme to assemble the URL.
+Set =SHISO_SITE_ORIGIN= to your site's public address, such as
+=https://example.com=. =shiso:absolute-url= starts every link with it.
+
+If the program also answers on another host, such as a staging name, list
+every host in =SHISO_ALLOWED_HOSTS=:
+
+#+begin_src sh
+SHISO_ALLOWED_HOSTS=example.com,staging.example.com
+#+end_src
+
+Links on those other hosts take their scheme from =X-Forwarded-Proto=.
+Make sure that your proxy sends it, and trust the proxy as
+[[*The client's address][The client's address]] describes. Otherwise those links start with
+=http://=.
 
 ** The session cookie
 

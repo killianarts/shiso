@@ -7,7 +7,9 @@
                     (#:req #:lack/request)
                     (#:csrf #:lack/middleware/csrf)
                     (#:settei #:almighty-settei)
-                    (#:settings #:shiso/settings))
+                    (#:settings #:shiso/settings)
+                    (#:internal #:shiso/internal)
+                    (#:rate-limit #:shiso/rate-limit))
   (:export
    #:url
    #:find-named-route
@@ -52,12 +54,13 @@ name with keys, :no-store, :private, :none, or a plist. See `define-module'.
 
 (defun parse-body-params ()
   "Parse the current request body as URL-encoded form data and return an
-alist of (keyword . string)."
-  (let* ((body-params (req:request-body-parameters requests:*request*)))
-    (mapcar (lambda (pair)
-              (cons (intern (string-upcase (car pair)) :keyword)
-                    (cdr pair)))
-            body-params)))
+alist of (keyword . string). A field name that no code uses as a keyword stays
+a string, since a client could otherwise fill memory with new keywords."
+  (mapcar (lambda (pair)
+            (cons (or (find-symbol (string-upcase (car pair)) :keyword)
+                      (car pair))
+                  (cdr pair)))
+          (req:request-body-parameters requests:*request*)))
 
 (defun canonicalize-path (path)
   "Strip trailing slashes from PATH except bare \"/\". See routing."
@@ -69,13 +72,11 @@ alist of (keyword . string)."
   (routing:canonicalize-redirect-url url))
 
 (defun safe-next-url (raw)
-  "Return RAW canonicalized when it is a safe local path (starts with a single
-\"/\", not \"//\"), or NIL otherwise. Prevents open redirects and trailing-slash
-redirect loops."
-  (when (and (stringp raw)
-             (plusp (length raw))
-             (char= (char raw 0) #\/)
-             (not (and (> (length raw) 1) (char= (char raw 1) #\/))))
+  "Return RAW canonicalized when it is a path on this site, or NIL. RAW must
+start with one \"/\", and hold no backslash or control character, since a
+browser would read \"/\\evil.com\" as another site. Prevents open redirects and
+trailing-slash redirect loops."
+  (when (internal:safe-local-path-p raw)
     (canonicalize-redirect-url raw)))
 
 (defun redirect-response (url &key (code 302))
@@ -183,25 +184,32 @@ NAME is usually \"module:route\" (e.g. \"articles:index\"); see
    (shiso:static \"css/style.css\") → \"/static/css/style.css\""
   (concatenate 'string "/static/" path))
 
+(defun request-scheme (env)
+  "The scheme the client used for the request ENV, \"http\" or \"https\". A
+proxy in :server/trusted-proxies reports it in X-Forwarded-Proto."
+  (let ((forwarded (and (rate-limit:from-trusted-proxy-p env)
+                        (internal:env-header env "x-forwarded-proto"))))
+    (or (find forwarded '("http" "https") :test #'equalp)
+        (find (string (or (getf env :url-scheme) "")) '("http" "https")
+              :test #'string-equal)
+        "http")))
+
 (defun site-origin ()
   "The scheme and host absolute URLs start with: :shiso/site-origin, unless
-the request being answered is for another host (this machine, say), whose
-own scheme and host it is then, as a proxy reports them (Host and
-X-Forwarded-Proto). Without a request, :shiso/site-origin."
-  (let ((origin (settei:setting :shiso/site-origin))
-        (request requests:*request*))
-    (or (when request
-          (let* ((headers (req:request-headers request))
-                 (host (and headers (gethash "host" headers))))
-            (when (and host
-                       (not (and origin
-                                 (string-equal host (settings:site-origin-host origin)))))
-              (format nil "~a://~a"
-                      (or (gethash "x-forwarded-proto" headers)
-                          (string-downcase (princ-to-string (req:request-uri-scheme request))))
-                      host))))
-        origin
-        "")))
+the request being answered is for another of :shiso/allowed-hosts, such as this
+machine in development. Then it is that host, with the request's scheme. A
+client can write any Host header, so other hosts are ignored."
+  (let* ((origin (settei:setting :shiso/site-origin))
+         (env (and requests:*request* (req:request-env requests:*request*)))
+         (host (and env (internal:env-header env "host"))))
+    (if (and host
+             (not (and origin
+                       (string-equal host (settings:site-origin-host origin))))
+             (if origin
+                 (internal:host-allowed-p host (settei:setting :shiso/allowed-hosts))
+                 (internal:valid-host-p host)))
+        (format nil "~a://~a" (request-scheme env) (string-downcase host))
+        (or origin ""))))
 
 (defun absolute-url (path)
   "PATH, an address on the site, made absolute with SITE-ORIGIN.

@@ -180,19 +180,47 @@ Reload after a live =collect-static=:
 (shiso:absolute-url PATH) => "<scheme>://<host><path>"
 #+end_src
 
-Prepend the current request's scheme + host. Reads
-=lack/request:request-uri-scheme= and =lack/request:request-server-name=
-off =*request*=.
+=absolute-url= puts =shiso:site-origin= in front of =PATH=. That is
+=:shiso/site-origin=, unless the request is for another host in
+=:shiso/allowed-hosts=. Then it is that host, with the request's scheme.
 
 #+begin_src lisp
-;; During a request to https://example.com/posts/1
+;; With :shiso/site-origin "https://example.com"
 (shiso:absolute-url (shiso:static "og-image.png"))
 ;; => "https://example.com/static/og-image.png"
 #+end_src
 
-If you're behind a reverse proxy, make sure it forwards
-=X-Forwarded-Proto= so =request-uri-scheme= reports =https= and not
-=http=. See [[../how-to/deploy.org][how-to: deploy]].
+A client can write anything in the =Host= header. Shiso ignores a host
+that =:shiso/allowed-hosts= doesn't list, so a forged header can't put
+another site in your links.
+
+** =:shiso/allowed-hosts=  /setting/
+
+A list of hosts, such as =("example.com" "staging.example.com")=.
+
+- By default, it holds the host of =:shiso/site-origin=. In development,
+  it also holds =localhost=, =127.0.0.1= and =[::1]=, with any port.
+- An entry may have a port. An entry that ends in =:*= allows any port.
+- From the environment, separate the entries with commas:
+  =SHISO_ALLOWED_HOSTS=example.com,staging.example.com=.
+
+For these other hosts, Shiso reads =X-Forwarded-Proto= only from a proxy
+in =:server/trusted-proxies=. See [[file:../how-to/deploy.org][how-to: deploy]].
+
+* =safe-next-url=  /function/
+
+#+begin_src lisp
+(shiso:safe-next-url RAW) => string-or-nil
+#+end_src
+
+Return =RAW= when it is a path on your site, or =NIL=. Call it before you
+redirect to an address that came from a request.
+
+#+begin_src lisp
+(shiso:safe-next-url "/staff")        ; => "/staff"
+(shiso:safe-next-url "//evil.com")    ; => NIL
+(shiso:safe-next-url "/\\evil.com")   ; => NIL
+#+end_src
 
 * =post-request-p=  /function/
 
@@ -211,9 +239,12 @@ Common in controllers that handle both GET (render form) and POST
 #+end_src
 
 Parse the current request's body as URL-encoded form data and return
-an alist of =(KEYWORD . STRING)=. Keys are interned in the =:keyword=
-package. Lack returns body params as =(string . string)=; this
-function re-keys them.
+an alist of =(KEYWORD . STRING)=. Lack returns body params as
+=(string . string)=; this function re-keys them.
+
+A field whose name isn't already a keyword in your program keeps its
+string key. A client could otherwise fill memory with new keywords. A
+keyword that your code mentions, such as =:title=, always works.
 
 #+begin_src lisp
 ;; POST body: title=hello&body=world

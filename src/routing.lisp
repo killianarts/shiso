@@ -806,14 +806,18 @@ mounted module's routes."
 (defun strip-trailing-slash-middleware (app)
   "Lack middleware: 301-redirect PATH/ → PATH for any path longer than \"/\".
    Preserves the query string on the Location header.
+   A path such as \"//evil.com/\", which a browser would follow to another site,
+   isn't redirected, and APP answers it.
    Runs before module mounts so dispatch always sees the canonical form."
   (lambda (env)
-    (let ((path (getf env :path-info)))
-      (if (and path
-               (> (length path) 1)
-               (char= (char path (1- (length path))) #\/))
-          (let* ((clean (canonicalize-path path))
-                 (qs (getf env :query-string))
+    (let* ((path (getf env :path-info))
+           (clean (and path
+                       (> (length path) 1)
+                       (char= (char path (1- (length path))) #\/)
+                       (canonicalize-path path))))
+      ;; The server has decoded PATH, so "/%2fevil.com/" is "//evil.com/" here.
+      (if (internal:safe-local-path-p clean)
+          (let* ((qs (getf env :query-string))
                  (location (if (and qs (plusp (length qs)))
                                (concatenate 'string clean "?" qs)
                                clean)))

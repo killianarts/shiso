@@ -115,6 +115,7 @@ keeping what was set there.
 |-----------------------+-----------------------------------------------+---------------------------------|
 | =:shiso/environment=  | See above                                     | =SHISO_ENV=                     |
 | =:shiso/site-origin=  | development: =http://localhost:<port>=; required in production | =SHISO_SITE_ORIGIN= |
+| =:shiso/allowed-hosts= | the host of =:shiso/site-origin=; in development, this machine too | =SHISO_ALLOWED_HOSTS= |
 | =:server/host=        | =127.0.0.1=                                   | =SHISO_SERVER_HOST=, =HOST=     |
 | =:server/port=        | =5000=                                        | =SHISO_SERVER_PORT=, =PORT=     |
 | =:server/debugp=      | development: true; otherwise false            | =SHISO_SERVER_DEBUGP=, =DEBUGP= |
@@ -161,9 +162,10 @@ SHISO_DATABASE_SQLITE_PRAGMAS="journal_mode=WAL,synchronous=FULL,busy_timeout=10
 * Absolute URLs
 
 =shiso:absolute-url= starts a path with =shiso:site-origin=:
-=:shiso/site-origin=, unless the request being answered is for another
-host, whose own scheme and host (=Host=, =X-Forwarded-Proto=) it uses then,
-so a page served on this machine links to this machine.
+=:shiso/site-origin=, unless the request being answered is for another of
+=:shiso/allowed-hosts=. Then it uses that host and the request's scheme, so
+a page served on this machine in development links to this machine. It
+believes =X-Forwarded-Proto= only from =:server/trusted-proxies=.
 
 * Errors and secrets
 

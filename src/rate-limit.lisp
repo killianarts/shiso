@@ -7,6 +7,7 @@
    ;; The client's address
    #:*env-function*
    #:client-address
+   #:from-trusted-proxy-p
    #:normalize-address
    #:address-bucket
    ;; The clock
@@ -272,6 +273,14 @@ another's address."
 
 (defun trusted-address-p (value family networks)
   (some (lambda (network) (address-in-network-p value family network)) networks))
+
+(defun from-trusted-proxy-p (env)
+  "True when the request ENV came from one of :server/trusted-proxies, whose
+forwarding headers can be believed."
+  (multiple-value-bind (value family) (parse-address (getf env :remote-addr))
+    (and value
+         (trusted-address-p value family (trusted-networks))
+         t)))
 
 (defun client-address (&optional (env (current-env)))
   "The address of the client that made the request ENV, normalized, or NIL.

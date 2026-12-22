@@ -321,6 +321,35 @@
     (assert-eql 301 (first response))
     (assert-string= "/staff?tab=1" (getf (second response) :location))))
 
+(define-test trailing-slash-middleware-never-leaves-the-site ()
+  ;; Paths as a server decodes them: "/%2fevil.com/" is "//evil.com/".
+  (let ((app (shiso/routing:strip-trailing-slash-middleware
+              (lambda (env) (list 404 nil (list (getf env :path-info)))))))
+    (dolist (path (list "//evil.com/" "/\\evil.com/" "///evil.com/"
+                        (format nil "/~C/evil.com/" #\Tab)
+                        (format nil "/~C~CSet-Cookie: a=b/" #\Return #\Newline)))
+      (let ((response (funcall app (make-test-env path))))
+        (assert-eql 404 (first response))
+        (assert-equal path (first (third response)))))))
+
+(define-test safe-next-url-stays-on-the-site ()
+  (dolist (url (list "/\\evil.com" (format nil "/~C/evil.com" #\Tab)
+                     (format nil "/~C~C/evil.com" #\Return #\Newline)
+                     (format nil "/a~C" (code-char 127)) "/a\\b"
+                     "//evil.com" "https://evil.com" "evil.com" "" nil))
+    (assert-eq nil (shiso:safe-next-url url)))
+  (assert-equal "/" (shiso:safe-next-url "/"))
+  (assert-equal "/staff?q=a//b" (shiso:safe-next-url "/staff/?q=a//b")))
+
+(define-test parse-body-params-interns-no-field-name ()
+  (let ((name "unknown-field-from-a-client-7391"))
+    (th:with-request-env ((th:make-test-env "/" :method :POST
+                                             :body (th:form-body `(("title" . "a") (,name . "b")))))
+      (let ((params (shiso:parse-body-params)))
+        (assert-equal "a" (cdr (assoc :title params)))
+        (assert-equal "b" (cdr (assoc name params :test #'equal)))))
+    (assert-eq nil (find-symbol (string-upcase name) :keyword))))
+
 (define-test trailing-slash-middleware-passes-canonical-paths ()
   (let* ((seen nil)
          (inner (lambda (env)

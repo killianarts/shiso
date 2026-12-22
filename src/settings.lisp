@@ -68,6 +68,26 @@ without a request. In development, http://localhost and the server's port."
              (when (settei:development-p configuration)
                (format nil "http://localhost:~d" (settei:setting :server/port configuration)))))
 
+(settei:define-setting :shiso/allowed-hosts settei:list-setting
+  "The hosts whose name an absolute URL may take from the request, such as
+staging.example.com. A request for any other host gets URLs that start with
+:shiso/site-origin, so a forged Host header can't put another site in your
+links. An entry may have a port, and one that ends in :* allows any port. By
+default, the host of :shiso/site-origin, and in development this machine too."
+  :validator (lambda (hosts configuration)
+               (declare (ignore configuration))
+               (let ((bad (find-if-not (lambda (host)
+                                         (internal:valid-host-p host :wildcard-port t))
+                                       hosts)))
+                 (when bad
+                   (format nil "has ~S, which isn't a host such as example.com or localhost:*"
+                           bad))))
+  :default (lambda (configuration)
+             (let ((origin (settei:setting :shiso/site-origin configuration)))
+               (append (and origin (list (site-origin-host origin)))
+                       (and (settei:development-p configuration)
+                            (list "localhost:*" "127.0.0.1:*" "[::1]:*"))))))
+
 ;;; The server
 
 (settei:define-setting :server/host settei:string-setting

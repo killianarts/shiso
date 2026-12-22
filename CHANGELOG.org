@@ -54,6 +54,24 @@ guessing.
 - The =:session/cookie-secure= setting, for the session cookie's =Secure=
   flag. It is on when =:shiso/site-origin= starts with =https://=. Set it
   with =SHISO_SESSION_COOKIE_SECURE=.
+- The =:shiso/allowed-hosts= setting, for the hosts that =absolute-url=
+  may take from a request. By default, it holds the host of
+  =:shiso/site-origin=, and in development this machine too.
+
+** Fixed
+
+- *Security.* A crafted link to your site could redirect a visitor to
+  another site. =safe-next-url=, which sign-in uses, now refuses a
+  backslash or a control character. The trailing-slash redirect no
+  longer follows a path such as =/%2fevil.com/=.
+- *Security.* A forged =Host= header could put another site in the links
+  that =absolute-url= makes. A forged =X-Forwarded-Proto= could change
+  their scheme.
+- *Security.* A client could fill the server's memory with made-up
+  languages or form field names. Shiso no longer interns them.
+- A very long =q= value in =Accept-Language= no longer causes an error.
+- Languages with the same =q= in =Accept-Language= keep the header's
+  order.
 
 ** Upgrading
 
@@ -69,6 +87,15 @@ guessing.
    =SHISO_SESSION_COOKIE_SECURE=false=. The session cookie is now
    =Secure= when =:shiso/site-origin= starts with =https://=, and a
    browser doesn't send such a cookie over http.
+4. If your program answers on hosts other than the one in
+   =:shiso/site-origin=, list every host in =:shiso/allowed-hosts=.
+   Otherwise links on those hosts lead to =:shiso/site-origin=. Their
+   scheme now comes from =X-Forwarded-Proto= only when
+   =:server/trusted-proxies= holds your proxy.
+5. If you call =shiso/i18n:parse-accept-language=, expect strings such as
+   ="en-us"= in place of keywords.
+6. If you look up a field from =parse-body-params= with a keyword made
+   while the program runs, look for its string name too.
 
 ** Changed
 
@@ -80,6 +107,7 @@ guessing.
   Define =:auth-signup= again to change it.
 - The session cookie is =HttpOnly=, so a script on the page can't read
   it. It is also =Secure= when the site's origin is https.
+- The language cookie is =Secure= when the session cookie is.
 
 * 1.0.0 — 2026-12-21
 

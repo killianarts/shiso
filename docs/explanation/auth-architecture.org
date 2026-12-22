@@ -111,22 +111,17 @@ the row is gone.
 After successful login the controller honours a =?next=<url>= query
 parameter — /only if/ the URL is a local path:
 
-#+begin_src lisp
-(defun safe-next-url (raw)
-  (cond
-    ((null raw) nil)
-    ((and (stringp raw)
-          (plusp (length raw))
-          (char= (char raw 0) #\/)
-          (not (and (> (length raw) 1) (char= (char raw 1) #\/))))
-     raw)
-    (t nil)))
-#+end_src
+- It starts with one =/=, not two. Browsers read =//evil.com= as an
+  address on another site.
+- It holds no backslash. Browsers read =\= as =/=, so =/\evil.com= also
+  leads to another site.
+- It holds no control character. Browsers drop tabs and newlines from an
+  address, so =/<Tab>/evil.com= becomes =//evil.com=.
 
-Starts with =/= but not =//=. The =//foo= form is rejected because
-some browsers interpret it as a protocol-relative URL, which would
-let an attacker craft =?next=//evil.com= and redirect victims off-
-site post-login.
+=shiso:safe-next-url= makes these checks, and returns =NIL= for anything
+else. Without them, an attacker could send a link to your login page that
+leads to their site after sign-in. The trailing-slash redirect makes the
+same checks.
 
 Absolute URLs (=http://…=) are rejected outright. So is anything
 that doesn't start with =/=.

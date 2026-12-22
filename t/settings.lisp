@@ -75,12 +75,13 @@ variables, in development unless SHISO_ENV says otherwise."
   (assert-error 'shiso:settings-invalid
                 (with-environment ("SHISO_SITE_ORIGIN" "https://example.com/blog"))))
 
-(defun request-for (host &key forwarded-proto (scheme "http"))
+(defun request-for (host &key forwarded-proto (scheme "http") (remote-addr "127.0.0.1"))
   (let ((headers (make-hash-table :test 'equal)))
     (setf (gethash "host" headers) host)
     (when forwarded-proto
       (setf (gethash "x-forwarded-proto" headers) forwarded-proto))
     (lack/request:make-request (list :headers headers :url-scheme scheme
+                                     :remote-addr remote-addr
                                      :request-method :get :path-info "/"))))
 
 (define-test absolute-urls ()
@@ -94,8 +95,46 @@ variables, in development unless SHISO_ENV says otherwise."
     ;; A request for this machine: this machine.
     (let ((shiso/requests:*request* (request-for "localhost:5002")))
       (assert-equal "http://localhost:5002/a" (shiso:absolute-url "/a")))
-    (let ((shiso/requests:*request* (request-for "staging.example.com" :forwarded-proto "https")))
-      (assert-equal "https://staging.example.com/a" (shiso:absolute-url "/a")))))
+    ;; A request that names any other host: the site's origin.
+    (dolist (host '("evil.com" "example.com.evil.com" "example.com:81" "localhost@evil.com"
+                    "localhost:5002/evil" "localhost.evil.com" "" "[::1].evil.com"))
+      (let ((shiso/requests:*request* (request-for host)))
+        (assert-equal "https://example.com/a" (shiso:absolute-url "/a") host)))))
+
+(defun origin-for (&rest arguments)
+  (let ((shiso/requests:*request* (apply #'request-for arguments)))
+    (shiso:site-origin)))
+
+(define-test absolute-urls-on-another-allowed-host ()
+  (with-environment ("SHISO_ENV" "production" "SHISO_SITE_ORIGIN" "https://example.com"
+                     "DATABASE_PATH" "db/app.db"
+                     "SHISO_ALLOWED_HOSTS" "example.com, staging.example.com, dev.example.com:*"
+                     "SHISO_SERVER_TRUSTED_PROXIES" "10.0.0.1")
+    (assert-equal "https://staging.example.com"
+                  (origin-for "Staging.example.com" :forwarded-proto "HTTPS"
+                                                    :remote-addr "10.0.0.1"))
+    (assert-equal "http://dev.example.com:8080" (origin-for "dev.example.com:8080"))
+    (assert-equal "https://example.com" (origin-for "staging.example.com:8080"))
+    ;; Only a trusted proxy says what the scheme is, and only http or https.
+    (assert-equal "http://staging.example.com"
+                  (origin-for "staging.example.com" :forwarded-proto "https"
+                                                    :remote-addr "10.0.0.2"))
+    (assert-equal "http://staging.example.com"
+                  (origin-for "staging.example.com" :forwarded-proto "javascript"
+                                                    :remote-addr "10.0.0.1"))))
+
+(define-test the-allowed-hosts ()
+  (with-environment ()
+    (assert-equal '("localhost:5000" "localhost:*" "127.0.0.1:*" "[::1]:*")
+                  (value :shiso/allowed-hosts))
+    (assert-equal "http://[::1]:5000" (origin-for "[::1]:5000")))
+  (with-environment ("SHISO_ENV" "production" "SHISO_SITE_ORIGIN" "https://example.com"
+                     "DATABASE_PATH" "db/app.db")
+    (assert-equal '("example.com") (value :shiso/allowed-hosts))
+    (assert-equal "https://example.com" (origin-for "localhost:5000")))
+  (dolist (bad '("https://example.com" "example.com/a" "example.com:x" "*" "a b"))
+    (assert-error 'shiso:settings-invalid
+                  (with-environment ("SHISO_ALLOWED_HOSTS" bad)))))
 
 (define-test the-session-cookie-is-secure-for-an-https-site ()
   (with-environment ("SHISO_SITE_ORIGIN" "https://example.com")

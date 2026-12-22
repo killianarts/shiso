@@ -110,17 +110,51 @@ items = { $count ->
 (define-test parse-accept-language-orders-by-q ()
   (let ((parsed (i18n:parse-accept-language
                  "ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7")))
-    (assert-eq :ja-jp (car (first parsed)))
-    (assert-eq :en-us (car (third parsed)))))
+    (assert-equal "ja-jp" (car (first parsed)))
+    (assert-equal "en-us" (car (third parsed))))
+  ;; Equal q: the header's order.
+  (assert-equal '("fr" "de" "en")
+                (mapcar #'car (i18n:parse-accept-language "fr, de, en;q=0.5"))))
 
 (define-test parse-accept-language-handles-malformed-qvalues-safely ()
   (let* ((token "DEFINITELY-UNINTERNED-QVALUE-TOKEN")
          (parsed (i18n:parse-accept-language
                   (format nil "en;q=~A, ja-JP;q=0.5, fr;q=(+ 1 2), de;q=2.5" token))))
-    (assert-eq :ja-jp (car (first parsed)))
+    (assert-equal "ja-jp" (car (first parsed)))
     (assert-eql 0.5 (cdr (first parsed)))
     (assert-false (find-symbol token :shiso/i18n)
-                  "Malformed q= must not intern symbols in SHISO/I18N")))
+                  "Malformed q= must not intern symbols in SHISO/I18N"))
+  ;; Digits enough to overflow a float.
+  (let ((zeros (make-string 60 :initial-element #\0)))
+    (assert-equal '(("en" . 0.0) ("fr" . 0.0))
+                  (i18n:parse-accept-language
+                   (format nil "en;q=0.~A1, fr;q=1~A" zeros zeros)))))
+
+(define-test a-clients-locale-is-never-interned ()
+  (with-fresh-i18n
+    (let ((headers (make-hash-table :test #'equal)))
+      (setf (gethash "cookie" headers) "shiso_language=qx-attacker1"
+            (gethash "accept-language" headers) "qy-attacker2,qz_attacker3;q=0.5")
+      (assert-eq :en-us (i18n:best-locale (list :headers headers) '(:en-us :ja-jp)))
+      (setf (gethash "accept-language" headers) "qy-attacker2,ja;q=0.5")
+      (assert-eq :ja-jp (i18n:best-locale (list :headers headers) '(:en-us :ja-jp))))
+    (th:with-request-env ((th:make-test-env
+                           "/set-language" :method :POST
+                           :body (th:form-body '(("language" . "qw-attacker4")
+                                                 ("attacker5" . "x")
+                                                 ("next" . "/\\evil.com")))))
+      (let ((response (i18n::set-language)))
+        (assert-equal "/" (th:response-header response :location))
+        (assert-true (search "shiso_language=en-us;" (th:response-header response :set-cookie)))))
+    (dolist (name '("QX-ATTACKER1" "QX" "QY-ATTACKER2" "QY" "QZ-ATTACKER3" "QW-ATTACKER4"
+                    "ATTACKER5"))
+      (assert-eq nil (find-symbol name :keyword) name))))
+
+(define-test the-language-cookie-is-secure-with-the-session-cookie ()
+  (shiso:with-settings (:session/cookie-secure t)
+    (assert-true (search "; Secure" (i18n:set-language-cookie-header :ja-jp))))
+  (shiso:with-settings (:session/cookie-secure nil)
+    (assert-false (search "Secure" (i18n:set-language-cookie-header :ja-jp)))))
 
 (define-test best-locale-prefers-cookie-then-header ()
   (with-fresh-i18n

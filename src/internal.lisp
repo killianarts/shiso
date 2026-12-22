@@ -10,6 +10,9 @@
    #:env-request-path
    ;; URLs
    #:url-host
+   #:safe-local-path-p
+   #:host-allowed-p
+   #:valid-host-p
    ;; JSON
    #:write-json-escaped
    #:write-json-string
@@ -168,6 +171,63 @@ ENV, or NIL. Handles both hash-table and plist :headers representations."
                   (if scheme (+ scheme 3) 0)))
          (end (position #\/ url :start start)))
     (subseq url start end)))
+
+;; Browsers read "\" as "/", and drop tabs and newlines from a URL. So
+;; "/\evil.com" and "/<Tab>/evil.com" both lead to evil.com.
+(defun safe-local-path-p (url)
+  "True when URL, which may come from a request, can only lead to this site. It
+starts with one \"/\", and holds no backslash and no control character."
+  (and (stringp url)
+       (plusp (length url))
+       (char= (char url 0) #\/)
+       (not (and (> (length url) 1) (char= (char url 1) #\/)))
+       (notany (lambda (char)
+                 (or (char= char #\\)
+                     (< (char-code char) 32)
+                     (= (char-code char) 127)))
+               url)))
+
+(defun split-host (host)
+  "The name in HOST, and what follows its \":\", or NIL: \"localhost\" and
+\"5000\" for \"localhost:5000\". An IPv6 name keeps its brackets."
+  (let* ((bracket (position #\] host))
+         (colon (position #\: host :start (or bracket 0))))
+    (values (subseq host 0 colon)
+            (and colon (subseq host (1+ colon))))))
+
+(defun valid-host-p (host &key wildcard-port)
+  "True when HOST is written as a Host header is: a name or an address, and
+perhaps a port. With WILDCARD-PORT, the port may be \"*\"."
+  (and (stringp host)
+       (multiple-value-bind (name port) (split-host host)
+         (flet ((ascii-alphanumeric-p (char)
+                  (and (< (char-code char) 128) (alphanumericp char))))
+           (and (plusp (length name))
+                (if (char= (char name 0) #\[)
+                    (and (> (length name) 2)
+                         (char= (char name (1- (length name))) #\])
+                         (every (lambda (char)
+                                  (or (digit-char-p char 16) (find char ":.")))
+                                (subseq name 1 (1- (length name)))))
+                    (every (lambda (char)
+                             (or (ascii-alphanumeric-p char) (find char "-._")))
+                           name))
+                (or (null port)
+                    (and wildcard-port (string= port "*"))
+                    (and (<= 1 (length port) 5)
+                         (every (lambda (char) (char<= #\0 char #\9)) port))))))))
+
+(defun host-allowed-p (host allowed)
+  "True when HOST is one of ALLOWED, a list of hosts. An entry that ends in
+\":*\" allows its name with any port, or with none."
+  (and (valid-host-p host)
+       (let ((name (split-host host)))
+         (some (lambda (entry)
+                 (multiple-value-bind (entry-name entry-port) (split-host entry)
+                   (if (equal entry-port "*")
+                       (string-equal name entry-name)
+                       (string-equal host entry))))
+               allowed))))
 
 ;;; JSON ----------------------------------------------------------------------
 

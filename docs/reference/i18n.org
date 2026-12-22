@@ -101,6 +101,10 @@ keyword or a string (="ja-JP"=, ="ja_jp"=).
 
 ="en-US"=, ="en_us"=, =:en-us= all become =:en-us=.
 
+This function interns the keyword. Don't call it on text that a client
+sends, because each new keyword stays in memory. Use =best-locale=
+instead.
+
 ** =locale-lang=  /function/
 
 #+begin_src lisp
@@ -207,10 +211,11 @@ plist. Tests can pass =(:headers <hash-table>)=.
 ** =parse-accept-language=  /function/
 
 #+begin_src lisp
-(shiso/i18n:parse-accept-language HEADER) => list-of-(locale . q)
+(shiso/i18n:parse-accept-language HEADER) => list-of-(tag . q)
 #+end_src
 
-Sorted by =q= descending. =HEADER= may be =NIL=.
+Sorted by =q= descending. Tags with the same =q= keep the header's order.
+A tag is a lowercase string, such as ="en-us"=. =HEADER= may be =NIL=.
 
 * Layout on disk
 

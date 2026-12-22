@@ -9,10 +9,13 @@ reader. Returns 0.0 for malformed or out-of-range values."
       (return-from parse-qvalue 0.0))
     (let* ((dot (position #\. s))
            (int-str (if dot (subseq s 0 dot) s))
-           (frac-str (if dot (subseq s (1+ dot)) "")))
+           (fraction (if dot (subseq s (1+ dot)) ""))
+           ;; HTTP allows three digits. More could overflow a float.
+           (frac-str (subseq fraction 0 (min 3 (length fraction)))))
       (if (and (or (plusp (length int-str)) (plusp (length frac-str)))
                (every (lambda (c) (char<= #\0 c #\9)) int-str)
-               (every (lambda (c) (char<= #\0 c #\9)) frac-str))
+               (<= (length int-str) 1)
+               (every (lambda (c) (char<= #\0 c #\9)) fraction))
           (let* ((whole (if (plusp (length int-str))
                             (parse-integer int-str)
                             0))
@@ -25,8 +28,8 @@ reader. Returns 0.0 for malformed or out-of-range values."
           0.0))))
 
 (defun parse-accept-language (header)
-  "Parse an Accept-Language header into a list of (locale . q) sorted
-by q descending. HEADER may be NIL."
+  "Parse an Accept-Language header into a list of (tag . q) sorted by q
+descending. A tag is a lowercase string, such as \"en-us\". HEADER may be NIL."
   (unless (and header (plusp (length header)))
     (return-from parse-accept-language nil))
   (let ((parts (mapcar (lambda (s) (string-trim '(#\Space #\Tab) s))
@@ -45,8 +48,9 @@ by q descending. HEADER may be NIL."
                          (char= (char rest 1) #\=))
                 (setf q (parse-qvalue (subseq rest 2))))))
           (when (and (plusp (length tag)) (not (string= tag "*")))
-            (push (cons (canonicalize-locale tag) q) result)))))
-    (sort result #'> :key #'cdr)))
+            (push (cons (normalize-locale-tag tag) q) result)))))
+    ;; Tags of equal q keep the header's order.
+    (stable-sort (nreverse result) #'> :key #'cdr)))
 
 (defun cookie-header-value (env name)
   "Return the raw cookie named NAME from a Clack ENV, or NIL."
@@ -64,10 +68,15 @@ by q descending. HEADER may be NIL."
   (internal:env-header env "accept-language"))
 
 (defun match-available (wanted available)
-  "Match WANTED against AVAILABLE: exact, then same language."
-  (let ((wanted (canonicalize-locale wanted)))
-    (or (find wanted available :test #'eq)
-        (find (locale-lang wanted) available :key #'locale-lang :test #'eq))))
+  "The locale in AVAILABLE that matches WANTED, a string or a symbol: the same
+one, or else one of the same language. NIL when none does. WANTED may come from
+a client, so it is compared as a string and never interned."
+  (let* ((tag (normalize-locale-tag wanted))
+         (language (tag-language tag)))
+    (or (find tag available :key #'normalize-locale-tag :test #'string=)
+        (find language available
+              :key (lambda (locale) (tag-language (normalize-locale-tag locale)))
+              :test #'string=))))
 
 (defun best-locale (env &optional (available (available-locales)))
   "Pick a locale for ENV: cookie, then Accept-Language, then default."
@@ -81,7 +90,9 @@ by q descending. HEADER may be NIL."
         (canonicalize-locale *default-locale*))))
 
 (defun set-language-cookie-header (locale)
-  "Value of a Set-Cookie header that persists LOCALE."
-  (format nil "~A=~A; Path=/; Max-Age=31536000; SameSite=Lax"
+  "Value of a Set-Cookie header that persists LOCALE. It is Secure when the
+session cookie is (see :session/cookie-secure)."
+  (format nil "~A=~A; Path=/; Max-Age=31536000; SameSite=Lax~:[~;; Secure~]"
           *language-cookie-name*
-          (locale-cookie-value locale)))
+          (locale-cookie-value locale)
+          (internal:setting-value :session/cookie-secure nil)))
