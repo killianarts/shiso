@@ -39,9 +39,11 @@
                :cl-ppcre
                ;; Pattern Matching
                :trivia
-               ;; Password hashes and session IDs, and content hashing for
-               ;; cached-static / collect-static :hash
+               ;; Session IDs, and content hashing for cached-static /
+               ;; collect-static :hash
                :ironclad
+               ;; Password hashes: Argon2id, and the PBKDF2 ones of Shiso 1.0
+               :almighty-passwords
                ;; CLI
                :clingon
                ;; i18n (fosskers/fluent + parcom, plurals, filepaths)

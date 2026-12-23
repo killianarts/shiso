@@ -8,6 +8,34 @@ Versions match the =:version= in =shiso.asd= when set; otherwise
 entries are dated by release milestone. Each release opens with its
 highlights; the sections after them list every change.
 
+* Unreleased
+
+Hash passwords with a library that you can use outside Shiso.
+
+- *Password hashing.* Argon2id hashing now lives in almighty-passwords, so
+  your other Lisp programs can hash and check passwords the way Shiso does.
+  Call =almighty-passwords:verify-password= in them, and keep using
+  =shiso:verify-password= in Shiso applications.
+
+** Upgrading
+
+1. If you set =:auth/password-memory= above 262144, lower it. If you set
+   =:auth/password-iterations= above 20, lower it. Shiso refuses larger
+   values when it starts.
+
+** Changed
+
+- Password hashing moved to the almighty-passwords library. Shiso's
+  functions, such as =hash-password= and =verify-password=, work as before.
+  Your hashes, including the PBKDF2 hashes of Shiso 1.0, keep working.
+- =:auth/password-memory= accepts at most 262144 KiB, down from 1048576.
+  =:auth/password-iterations= accepts at most 20, down from 100. Four hashes
+  at once then use at most 1 GiB.
+- A PBKDF2 hash must have the full length of its digest to verify. A hash
+  that someone cut short matches nothing.
+- Hashing a password longer than =+max-password-length+= signals
+  =almighty-passwords:password-too-long-error=. It was a plain =error=.
+
 * 1.1.0 — 2026-12-23
 
 Protect your site's forms from bots, and its accounts from password

@@ -22,6 +22,7 @@ The auth subsystem ships:
 =hash-password= uses Argon2id with a random salt. The string it returns
 also holds the salt and the parameters. Each call takes about a quarter
 of a second and 19 MiB of memory. Four calls run at once, and others wait.
+The work is done by almighty-passwords, which you can also use on its own.
 
 =verify-password= also accepts the PBKDF2 hashes of Shiso 1.0. It returns
 =NIL= for a hash that is damaged, and compares in constant time. A
@@ -37,6 +38,10 @@ Sign-in replaces a hash that needs it, while it knows the password.
 |------------------------------+---------+--------------------------------------|
 | =:auth/password-memory=      | =19456= | Memory that one hash takes, in KiB   |
 | =:auth/password-iterations=  | =2=     | Passes over that memory              |
+
+=:auth/password-memory= accepts values from 7168 to 262144 (256 MiB).
+=:auth/password-iterations= accepts values from 1 to 20. With four hashes at
+once, hashing uses at most 1 GiB at the greatest memory.
 
 The defaults are the ones OWASP recommends. Raise them if your server can
 afford it. Existing users move to the new values as they sign in. That gives them a

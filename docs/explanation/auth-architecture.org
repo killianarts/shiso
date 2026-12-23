@@ -225,7 +225,7 @@ guards expect to read =current-user= from them.
 #+begin_example
 src/auth/
 ├── package.lisp          — top-level :export re-exports
-├── password.lisp         — Argon2id hashes
+├── password.lisp         — Argon2id hashes, from almighty-passwords
 ├── user.lisp             — Mito model + CRUD helpers
 ├── session-store.lisp    — the session table, middleware and cookie
 ├── session.lisp          — current-user, login-user, sign-in limits

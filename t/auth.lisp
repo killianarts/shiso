@@ -1,6 +1,10 @@
 (defpackage #:shiso/t/auth
   (:use #:cl #:lisp-unit2)
   (:local-nicknames (#:pw #:shiso/auth/password)
+                    ;; The work that sign-in does: tests count its calls.
+                    (#:hashing #:almighty-passwords/hashing)
+                    (#:passwords #:almighty-passwords)
+                    (#:settei #:almighty-settei)
                     (#:user #:shiso/auth/user)
                     (#:guards #:shiso/auth/guards)
                     (#:cs #:shiso/changesets)
@@ -64,6 +68,15 @@
         (assert-false (pw:password-needs-rehash-p hash))
         (shiso:with-settings (:auth/password-iterations 3)
           (assert-true (pw:password-needs-rehash-p hash)))))))
+
+(define-test password-settings-stay-within-the-library-limits ()
+  ;; Every value that a setting accepts is one that almighty-passwords hashes
+  ;; with and verifies.
+  (let ((memory (settei:find-setting :auth/password-memory))
+        (iterations (settei:find-setting :auth/password-iterations)))
+    (assert-equal passwords:*max-memory* (settei:setting-maximum memory))
+    (assert-equal passwords:*max-iterations* (settei:setting-maximum iterations))
+    (assert-true (<= 8 (settei:setting-minimum memory)))))
 
 (define-test damaged-password-hashes-match-nothing ()
   (dolist (hash (list nil "" "!" "$" "garbage" 42 (pw:make-unusable-password)
@@ -399,9 +412,9 @@ against fresh rate limits, so tests run again in one image don't reach them."
       (mito:save-dao outside))
     (pw:verify-dummy-password "a")
     (let ((hashes 0)
-          (argon2id #'pw::argon2id))
+          (argon2id #'hashing::argon2id))
       (th:with-stubbed-functions
-          ((pw::argon2id (lambda (&rest arguments)
+          ((hashing::argon2id (lambda (&rest arguments)
                            (incf hashes)
                            (apply argon2id arguments))))
         (dolist (email '("active@example.com" "inactive@example.com" "outside@example.com"
@@ -435,7 +448,7 @@ against fresh rate limits, so tests run again in one image don't reach them."
       (user:make-user "bob@example.com" "secretpass1")
       (pw:verify-dummy-password "a")
       (let* ((seen '())
-             (argon2id #'pw::argon2id)
+             (argon2id #'hashing::argon2id)
              (name (eval '(shiso:define-application atomic-auth-app ()
                            (:modules ("/account" shiso-auth)))))
              ;; Every middleware, as SHISO:START has it.
@@ -453,7 +466,7 @@ against fresh rate limits, so tests run again in one image don't reach them."
                                          (acons "_csrf_token"
                                                 (th:csrf-token-in page) params))))))))
           (th:with-stubbed-functions
-              ((pw::argon2id (lambda (&rest arguments)
+              ((hashing::argon2id (lambda (&rest arguments)
                                (push (and (dbi:in-transaction mito:*connection*) t) seen)
                                (apply argon2id arguments))))
             (assert-eql 302 (submit-form "/account/login"
