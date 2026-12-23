@@ -8,7 +8,7 @@ Versions match the =:version= in =shiso.asd= when set; otherwise
 entries are dated by release milestone. Each release opens with its
 highlights; the sections after them list every change.
 
-* Unreleased
+* 1.1.0 — 2026-12-23
 
 Protect your site's forms from bots, and its accounts from password
 guessing.
